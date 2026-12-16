@@ -175,13 +175,17 @@ python docs/demo_gif.py      # regenerate the README GIFs (needs Chrome and Imag
 
 See [CHANGELOG.md](https://github.com/psychobarge/pi-sessions/blob/main/CHANGELOG.md) for version history and the changes from ccsessions.
 
-## My pi extensions
+## My other pi extensions & tools
 
-| Extension | What it does | Install |
+| Extension/tool | What it does | Install |
 |---|---|---|
 | [pi-spec-mode](https://github.com/psychobarge/pi-spec-mode) | Writes feature specs with the agent and keeps them true to the code | `pi install npm:pi-spec-mode` |
+| [pi-memory-forge](https://github.com/psychobarge/pi-memory-forge) (beta) | Gives the agent a per-project memory across sessions | `pi install npm:pi-memory-forge@beta` |
+| [pi-web-tester](https://github.com/psychobarge/pi-web-tester) | Gives the agent a real browser to test web apps | `pi install git:github.com/psychobarge/pi-web-tester` |
 | [pi-deepseek-peak](https://github.com/psychobarge/pi-deepseek-peak) | Shows DeepSeek peak-hour status and corrects session prices | `pi install npm:pi-deepseek-peak` |
 | [pi-deepseek-vision](https://github.com/psychobarge/pi-deepseek-vision) | Gives DeepSeek vision through a local or remote vision LLM | `pi install npm:pi-deepseek-vision` |
+| [pi-sandbox](https://github.com/psychobarge/pi-sandbox) | Runs pi in a Docker container on macOS that sees only the folders you allow, API keys hidden behind a proxy | `git clone` + `./install.sh` |
+| [pi-sandbox-windows](https://github.com/psychobarge/pi-sandbox-windows) | The Windows version of pi-sandbox | `git clone` + `.\install.ps1` |
 
 ## License
 
