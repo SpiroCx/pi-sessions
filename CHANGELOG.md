@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here.
 
+## [Unreleased]
+
+### Changed
+- Smoother interface with hundreds of sessions: an auto-refresh that finds
+  nothing new no longer redraws the tables, the Sessions table is built once
+  per refresh instead of twice, and very long titles are cut before display.
+
 ## [1.1.0] — 2026-12-07
 
 ### Added

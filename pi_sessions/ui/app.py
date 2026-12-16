@@ -923,6 +923,9 @@ class PiSessionsApp(App):
         # snapshots of the currently displayed (filtered) rows
         self._vprojects: list[Project] = []
         self._vsessions: list[Session] = []
+        # live-document state of each row above, and the project they belong to
+        self._vwatch_states: list[str] = []
+        self._sessions_project: Project | None = None
         # table id -> (column key, descending); absent = discovery order
         self._sort: dict[str, tuple[str, bool]] = {}
         # pane sizes dragged by their borders, per layout mode:
@@ -1225,8 +1228,14 @@ class PiSessionsApp(App):
         self.call_from_thread(self._apply_projects, projects)
 
     def _apply_projects(self, projects: list[Project], partial: bool = False) -> None:
-        self.projects = projects
-        self._refresh_projects_table()
+        # most rescans find nothing new: skip the costly table rebuild. Live documents
+        # also come and go outside a scan, so their icons are compared too
+        if (
+            projects != self.projects
+            or [self._watch_state(s) for s in self._vsessions] != self._vwatch_states
+        ):
+            self.projects = projects
+            self._refresh_projects_table()
         all_sessions = [s for p in self.projects for s in p.sessions]
         if partial:
             self._set_status(
@@ -1371,18 +1380,19 @@ class PiSessionsApp(App):
                 self._keep_scroll(table, scroll_x, scroll_y, moved=row != prev_row)
             self._show_sessions_for(row)
         else:
-            self._update_sessions_table([])
-            self._update_preview(None)
+            self._show_sessions_for(-1)
 
     def _show_sessions_for(self, project_idx: int) -> None:
         if 0 <= project_idx < len(self._vprojects):
-            sessions = self._visible_sessions_of(self._vprojects[project_idx])
+            self._sessions_project = self._vprojects[project_idx]
+            sessions = self._visible_sessions_of(self._sessions_project)
             self._update_sessions_table(sessions)
             # the table may have restored a previous selection — follow it
             stable = self.query_one("#sessions-table", DataTable)
             row = stable.cursor_row if 0 <= stable.cursor_row < len(sessions) else 0
             self._update_preview(sessions[row] if sessions else None)
         else:
+            self._sessions_project = None
             self._update_sessions_table([])
             self._update_preview(None)
 
@@ -1393,8 +1403,7 @@ class PiSessionsApp(App):
             return "live" if session.is_live else "idle"
         return "stale" if has_live_doc(session) else ""
 
-    def _watch_eye(self, session: Session, pal: dict[str, str]) -> Text:
-        state = self._watch_state(session)
+    def _watch_eye(self, state: str, pal: dict[str, str]) -> Text:
         if state == "live":
             return Text(EYE_ON, style=pal["success"])
         if state == "idle":
@@ -1416,7 +1425,8 @@ class PiSessionsApp(App):
         prev_row, scroll_x, scroll_y = table.cursor_row, table.scroll_x, table.scroll_y
         table.clear()
         self._vsessions = sessions
-        for s in sessions:
+        self._vwatch_states = [self._watch_state(s) for s in sessions]
+        for s, watch_state in zip(sessions, self._vwatch_states, strict=True):
             if s.is_archived:
                 marker = Text("▪", style=pal["error"])
             elif s.is_live:
@@ -1426,7 +1436,8 @@ class PiSessionsApp(App):
             else:
                 marker = Text(" ")
             inactive = s.is_archived
-            desc_raw = s.display_title.replace("\n", " ").strip() or s.session_id
+            # a title can be a first prompt pages long, and the table measures all of it
+            desc_raw = s.display_title[:500].replace("\n", " ").strip() or s.session_id
             if inactive:
                 desc_style = pal["muted"]
             elif s.is_live:
@@ -1439,7 +1450,7 @@ class PiSessionsApp(App):
             tok_style = pal["muted"] if inactive else pal["secondary"]
             tokens = Text(fmt_tokens(s.tokens), style=tok_style, justify="right")
             modified = Text(fmt_date(s.modified), style=pal["muted"])
-            icons = Text.assemble(marker, self._watch_eye(s, pal))
+            icons = Text.assemble(marker, self._watch_eye(watch_state, pal))
             optional = {"msgs": count, "tokens": tokens, "modified": modified}
             shown = (optional[k] for k in self._shown("sessions-table"))
             table.add_row(icons, desc, *shown)
@@ -1701,7 +1712,9 @@ class PiSessionsApp(App):
         # move_cursor() queue events that arrive with an already-stale row
         table = event.data_table
         if table.id == "projects-table":
-            self._show_sessions_for(table.cursor_row)
+            # a table rebuild queues this event after it already showed the sessions
+            if self._current_project() is not self._sessions_project:
+                self._show_sessions_for(table.cursor_row)
         elif table.id == "sessions-table":
             if 0 <= table.cursor_row < len(self._vsessions):
                 self._update_preview(self._vsessions[table.cursor_row])
