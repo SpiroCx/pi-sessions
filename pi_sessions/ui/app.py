@@ -22,7 +22,7 @@ from textual.app import App, ComposeResult, SystemCommand
 from textual.binding import Binding
 from textual.color import Color as TextualColor
 from textual.command import CommandInput, CommandPalette
-from textual.containers import Container, Horizontal, Vertical, VerticalScroll
+from textual.containers import Container, Horizontal, VerticalScroll
 from textual.coordinate import Coordinate
 from textual.errors import NoWidget
 from textual.geometry import Region, Size
@@ -473,7 +473,7 @@ class Tick(Checkbox):
         return Widget.get_content_height(self, container, viewport, width)
 
 
-class SettingsPanel(Vertical):
+class SettingsPanel(VerticalScroll, can_focus=False):
     """User preferences, docked right like the keys panel; each change applies and saves immediately."""
 
     DEFAULT_CSS = """
@@ -487,6 +487,7 @@ class SettingsPanel(Vertical):
         padding: 0 1;
     }
     SettingsPanel #settings-close {
+        dock: top;
         width: 100%;
         height: 1;
         content-align: right middle;
@@ -520,14 +521,27 @@ class SettingsPanel(Vertical):
             settings.get("show_resume_command", False),
             id="show_resume_command",
         )
+        yield Static("Updates", classes="section")
+        yield Tick(
+            "Check for new versions at startup",
+            settings.get("check_updates", True),
+            id="check_updates",
+        )
+        yield Button("Check now", id="check-now")
 
     def on_click(self, event: events.Click) -> None:
         if event.widget is not None and event.widget.id == "settings-close":
             self.remove()
 
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.app.check_updates_now()  # type: ignore[attr-defined]
+
     def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
         if event.checkbox.id == "show_resume_command":
             self.app.set_show_resume_command(event.value)  # type: ignore[attr-defined]
+        elif event.checkbox.id == "check_updates":
+            self.app.set_check_updates(event.value)  # type: ignore[attr-defined]
         else:
             self.app.set_show_column(event.checkbox.id, event.value)  # type: ignore[attr-defined]
 
@@ -1040,6 +1054,19 @@ class PiSessionsApp(App):
         save_settings(settings)
         self._update_preview(self._current_session(), force=True)
 
+    def set_check_updates(self, check: bool) -> None:
+        settings = load_settings()
+        settings["check_updates"] = check
+        save_settings(settings)
+        if check:
+            self._check_update()
+        else:
+            self.sub_title = f"v{__version__}"
+
+    def check_updates_now(self) -> None:
+        self._set_status("Checking for a new version...")
+        self._check_update(report=True)
+
     def _shown(self, table_id: str) -> list[str]:
         """Keys of the optional columns of a table the user has not hidden."""
         return [k for k in SORTABLE[table_id] if (table_id, k) not in self._hidden]
@@ -1184,12 +1211,18 @@ class PiSessionsApp(App):
         self._scan()
 
     @work(thread=True, group="update")
-    def _check_update(self) -> None:
+    def _check_update(self, report: bool = False) -> None:
+        """Show a newer release in the header; `report` also states the outcome in the status bar."""
         latest = latest_version()
-        if latest and is_newer(latest, __version__):
-            self.call_from_thread(
-                setattr, self, "sub_title", f"v{latest} available — {upgrade_command()}"
-            )
+        if latest is None:
+            outcome = "Could not check for a new version"
+        elif is_newer(latest, __version__):
+            outcome = f"v{latest} available — {upgrade_command()}"
+            self.call_from_thread(setattr, self, "sub_title", outcome)
+        else:
+            outcome = f"v{__version__} is the latest version"
+        if report:
+            self.call_from_thread(self._set_status, outcome)
 
     @work(thread=True, exclusive=True, group="scan")
     def _scan(self) -> None:

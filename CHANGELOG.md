@@ -12,6 +12,8 @@ All notable changes to this project are documented here.
   launch after the upgrade reads every session again to build these figures;
   opened meanwhile, the screen shows a progress bar and updates once that scan
   ends.
+- The check for new versions at startup can be turned off in the Settings panel,
+  which also has a button to check now.
 
 ### Changed
 - Smoother interface with hundreds of sessions: an auto-refresh that finds
