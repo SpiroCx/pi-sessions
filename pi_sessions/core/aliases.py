@@ -17,8 +17,9 @@ class ProjectAliases:
     name does not).
     """
 
-    def __init__(self, path: Path = DEFAULT_ALIASES_PATH) -> None:
-        self.path = path
+    def __init__(self, path: Path | None = None) -> None:
+        # read at call time so tests can redirect it
+        self.path = path or DEFAULT_ALIASES_PATH
         self._data: dict[str, str] = {}
         self._load()
 

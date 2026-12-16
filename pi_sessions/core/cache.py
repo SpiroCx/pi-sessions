@@ -17,8 +17,9 @@ class TokenCache:
     unchanged — large finished sessions are read from disk only once.
     """
 
-    def __init__(self, path: Path = DEFAULT_CACHE_PATH) -> None:
-        self.path = path
+    def __init__(self, path: Path | None = None) -> None:
+        # read at call time so tests can redirect it
+        self.path = path or DEFAULT_CACHE_PATH
         self._entries: dict[str, dict] = {}
         self._dirty = False
         self._load()
@@ -50,8 +51,9 @@ class TokenCache:
         try:
             # cast to each field's default type; a missing key (entry written
             # by an older version) raises KeyError and forces a re-read
+            blank = TokenStats()
             stats = TokenStats(
-                **{f.name: type(f.default)(entry[f.name]) for f in fields(TokenStats)}
+                **{f.name: type(getattr(blank, f.name))(entry[f.name]) for f in fields(TokenStats)}
             )
             return stats, int(entry["size"]), set(entry["leaves"]), int(entry["mtime_ns"])
         except (KeyError, TypeError, ValueError):

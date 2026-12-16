@@ -23,8 +23,8 @@ class TokenStats:
     """Everything read from one full pass over a session file.
 
     pi keeps no session index, so this doubles as the session's metadata and
-    is what the cache stores. Every field has a primitive default: the cache
-    rebuilds instances by casting stored values to the default's type.
+    is what the cache stores. Every field defaults to a primitive or a dict: the
+    cache rebuilds instances by casting stored values to the default's type.
     """
 
     input: int = 0
@@ -41,12 +41,18 @@ class TokenStats:
     model: str = ""  # provider/model, last seen
     parent_session: str = ""  # file this session was forked/cloned from
     branches: int = 0  # leaves of the entry tree
+    # UTC hour and model -> input, output, cache read, cache write, cost, replies;
+    # "2026-10-14T14\tprovider/model", a flat key because the cache is JSON
+    usage: dict[str, list] = field(default_factory=dict)
+    # the same key plus "\ttool" -> calls, failures
+    tools: dict[str, list] = field(default_factory=dict)
 
     @property
     def total(self) -> int:
         return self.input + self.output + self.cache_read + self.cache_write
 
     def __iadd__(self, other: TokenStats) -> TokenStats:
+        """Totals only: the per-hour tables are read per session (core.usage)."""
         self.input += other.input
         self.output += other.output
         self.cache_read += other.cache_read

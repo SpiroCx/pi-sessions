@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import io
 import os
 from pathlib import Path
@@ -336,7 +337,7 @@ async def _exercise_refresh_keeps_scroll() -> None:
         for i in range(60)
     ]
     app = PiSessionsApp()
-    with patch.object(appmod, "discover_projects", lambda **_kw: projects):
+    with patch.object(appmod, "discover_projects", lambda **_kw: copy.deepcopy(projects)):
         async with app.run_test(size=(120, 40)) as pilot:
             await app.workers.wait_for_complete()
             await pilot.pause()
@@ -351,6 +352,7 @@ async def _exercise_refresh_keeps_scroll() -> None:
             row, scroll_y = st.cursor_row, st.scroll_y
             assert scroll_y > 0
 
+            projects[0].sessions[0].message_count += 1  # or the rescan skips the rebuild
             app._tick_refresh()  # auto-refresh rescan
             await app.workers.wait_for_complete()
             await pilot.pause()
@@ -367,7 +369,7 @@ async def _exercise_refresh_keeps_project_sharing_path() -> None:
     projects = _fake_projects()
     projects[1].project_path = projects[0].project_path
     app = PiSessionsApp()
-    with patch.object(appmod, "discover_projects", lambda **_kw: projects):
+    with patch.object(appmod, "discover_projects", lambda **_kw: copy.deepcopy(projects)):
         async with app.run_test(size=(120, 40)) as pilot:
             await app.workers.wait_for_complete()
             await pilot.pause()
@@ -378,10 +380,13 @@ async def _exercise_refresh_keeps_project_sharing_path() -> None:
             await pilot.pause()
             selected = app._current_project()
 
+            projects[0].sessions[0].message_count += 1  # or the rescan skips the rebuild
             app._tick_refresh()
             await app.workers.wait_for_complete()
             await pilot.pause()
-            assert app._current_project() is selected
+            after = app._current_project()
+            assert selected is not None and after is not None
+            assert after is not selected and after.encoded_dir == selected.encoded_dir
 
 
 def test_refresh_keeps_project_sharing_a_path():
@@ -876,7 +881,10 @@ def test_slow_scan_shows_projects_as_they_load():
     app = PiSessionsApp()
 
     async def exercise():
-        with patch.object(appmod, "discover_projects", slow_discover):
+        with (
+            patch.object(appmod, "discover_projects", slow_discover),
+            patch.object(appmod, "count_session_files", lambda: 4),
+        ):
             async with app.run_test(size=(120, 40)) as pilot:
                 await app.workers.wait_for_complete()
                 await pilot.pause()
@@ -887,7 +895,7 @@ def test_slow_scan_shows_projects_as_they_load():
                 assert "Scanning" not in status and "3 sessions" in status
 
     asyncio.run(exercise())
-    assert seen_partial == ["Scanning... 1 project - 2 sessions"]
+    assert seen_partial == [f"Scanning {'█' * 10:<20} 50% - 1 project - 2 sessions"]
 
 
 def test_superseded_scan_stops_at_the_next_project():
@@ -919,3 +927,94 @@ def test_plural():
         "1 project",
         "2 projects",
     ]
+
+
+async def _exercise_table_rebuilds(tmp_path: Path) -> None:
+    from textual.widgets import DataTable
+
+    projects = _fake_projects()
+    for s in projects[0].sessions:
+        s.project_path = str(tmp_path)
+    app = PiSessionsApp()
+    with patch.object(appmod, "discover_projects", lambda **_kw: copy.deepcopy(projects)):
+        async with app.run_test(size=(120, 40)) as pilot:
+
+            async def rebuilds(act) -> int:
+                with patch.object(
+                    app, "_update_sessions_table", wraps=app._update_sessions_table
+                ) as spy:
+                    act()
+                    await app.workers.wait_for_complete()
+                    for _ in range(4):
+                        await pilot.pause()
+                return spy.call_count
+
+            await rebuilds(lambda: None)  # let the first scan settle
+            assert await rebuilds(app._tick_refresh) == 0  # nothing new
+
+            projects[0].sessions[0].message_count = 7
+            assert await rebuilds(app._tick_refresh) == 1  # once, not again on the row event
+            assert app._vsessions[0].message_count == 7
+
+            # a live document appearing on disk is no session change, but shows an icon
+            (tmp_path / "_session_s1.md").write_text("x", encoding="utf-8")
+            assert await rebuilds(app._tick_refresh) == 1
+            icons = app.query_one("#sessions-table", DataTable).get_row_at(0)[0]
+            assert appmod.EYE_OFF in icons.plain
+
+            # moving to another project still shows its sessions
+            ptable = app.query_one("#projects-table", DataTable)
+            assert await rebuilds(lambda: ptable.move_cursor(row=1)) == 1
+            assert [s.session_id for s in app._vsessions] == ["s3"]
+
+
+def test_sessions_table_is_rebuilt_only_when_needed(tmp_path):
+    asyncio.run(_exercise_table_rebuilds(tmp_path))
+
+
+async def _exercise_long_title() -> None:
+    from textual.widgets import DataTable
+
+    projects = _fake_projects()
+    projects[0].sessions[0].first_prompt = "word " * 2000 + "needle"
+    app = PiSessionsApp()
+    with patch.object(appmod, "discover_projects", lambda **_kw: projects):
+        async with app.run_test(size=(120, 40)) as pilot:
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            table = app.query_one("#sessions-table", DataTable)
+            assert len(table.get_row_at(0)[1].plain) <= 500
+
+            # the filter still searches the whole prompt
+            app._filter_target = "sessions"
+            app._apply_filter_change("needle")
+            assert [s.session_id for s in app._vsessions] == ["s1"]
+
+
+def test_long_title_is_cut_in_the_table_but_fully_searchable():
+    asyncio.run(_exercise_long_title())
+
+
+def test_long_scan_saves_the_cache_as_it_goes():
+    projects = _fake_projects()
+    saves: list[int] = []
+
+    def discover(on_progress=None, **_kw):
+        with patch.object(app._cache, "save", lambda: saves.append(1)):
+            on_progress(projects[:1])  # too soon: not saved
+            assert saves == []
+            later = appmod.time.monotonic() + 6
+            with patch.object(appmod.time, "monotonic", lambda: later):
+                on_progress(projects[:1])
+                on_progress(projects)  # just saved: not again
+        return projects
+
+    app = PiSessionsApp()
+
+    async def exercise():
+        with patch.object(appmod, "discover_projects", discover):
+            async with app.run_test(size=(120, 40)):
+                await app.workers.wait_for_complete()
+
+    asyncio.run(exercise())
+    assert saves == [1]

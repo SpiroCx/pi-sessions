@@ -153,7 +153,7 @@ Le scan tourne **hors du thread UI** (worker exclusif, groupe `scan`) et mesure 
 - en-tête → `cwd`, `created`, `parent_session` ;
 - `message` avec rôle `user` ou `assistant` → `messages += 1` ;
 - premier `user` dont le texte n'est pas vide → `first_prompt` ;
-- tout `usage` trouvé sur un message `assistant`, une entrée `usage`, `compaction.usage` ou `branch_summary.usage` → ajouté aux tokens et à `cost` (`usage.cost.total`) ;
+- tout `usage` trouvé sur un message `assistant` ou `toolResult` (outil qui appelle lui-même un modèle), une entrée `usage`, `compaction.usage` ou `branch_summary.usage` → ajouté aux tokens et à `cost` (`usage.cost.total`) ;
 - `session_info` → `name` (le dernier gagne, après `strip`) ;
 - `model_change` ou `assistant.provider/model` → `model` (le dernier gagne).
 

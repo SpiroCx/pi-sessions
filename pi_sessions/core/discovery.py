@@ -131,6 +131,16 @@ def _scan_dir(
     return projects
 
 
+def count_session_files() -> int:
+    """How many files a full scan reads, archives included, without opening them."""
+    return sum(
+        1
+        for base in (SESSIONS_DIR, SESSIONS_ARCHIVE_DIR)
+        for pattern in ("*/*.jsonl", f"*/{ARCHIVE_SUBDIR}/*.jsonl")
+        for _ in base.glob(pattern)
+    )
+
+
 def discover_projects(
     base: Path | None = None,
     cache: TokenCache | None = None,

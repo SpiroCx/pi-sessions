@@ -22,7 +22,7 @@ from textual.app import App, ComposeResult, SystemCommand
 from textual.binding import Binding
 from textual.color import Color as TextualColor
 from textual.command import CommandInput, CommandPalette
-from textual.containers import Container, Horizontal, Vertical, VerticalScroll
+from textual.containers import Container, Horizontal, VerticalScroll
 from textual.coordinate import Coordinate
 from textual.errors import NoWidget
 from textual.geometry import Region, Size
@@ -37,7 +37,7 @@ from textual.worker import WorkerCancelled, get_current_worker
 from .. import __version__
 from ..core.aliases import ProjectAliases
 from ..core.cache import TokenCache
-from ..core.discovery import discover_projects, newest_first
+from ..core.discovery import count_session_files, discover_projects, newest_first
 from ..core.export import MARKDOWN, RAW, ExportError, export_session
 from ..core.manage import (
     ManageError,
@@ -55,6 +55,7 @@ from ..core.resume import ResumeRequest, build_resume_command
 from ..core.settings import load_settings, save_settings
 from ..core.update import is_newer, latest_version, upgrade_command
 from ..core.watch import LiveDoc, WatchError, gitignore_hint, has_live_doc, live_doc_path
+from .stats import StatsScreen, fmt_count, progress_bar
 
 # explicit pygments style for fenced code blocks (empty = follow the app
 # theme); any name from `pygments.styles.get_all_styles()` works
@@ -205,12 +206,7 @@ def code_theme_for(theme_name: str, dark: bool, override: str = "") -> str | Syn
 
 
 def fmt_tokens(t: TokenStats) -> str:
-    total = t.total
-    if total >= 1_000_000:
-        return f"{total / 1_000_000:.1f}M"
-    if total >= 1_000:
-        return f"{total / 1_000:.1f}k"
-    return str(total)
+    return fmt_count(t.total)
 
 
 def plural(n: int, noun: str) -> str:
@@ -477,7 +473,7 @@ class Tick(Checkbox):
         return Widget.get_content_height(self, container, viewport, width)
 
 
-class SettingsPanel(Vertical):
+class SettingsPanel(VerticalScroll, can_focus=False):
     """User preferences, docked right like the keys panel; each change applies and saves immediately."""
 
     DEFAULT_CSS = """
@@ -491,6 +487,7 @@ class SettingsPanel(Vertical):
         padding: 0 1;
     }
     SettingsPanel #settings-close {
+        dock: top;
         width: 100%;
         height: 1;
         content-align: right middle;
@@ -524,14 +521,27 @@ class SettingsPanel(Vertical):
             settings.get("show_resume_command", False),
             id="show_resume_command",
         )
+        yield Static("Updates", classes="section")
+        yield Tick(
+            "Check for new versions at startup",
+            settings.get("check_updates", True),
+            id="check_updates",
+        )
+        yield Button("Check now", id="check-now")
 
     def on_click(self, event: events.Click) -> None:
         if event.widget is not None and event.widget.id == "settings-close":
             self.remove()
 
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.app.check_updates_now()  # type: ignore[attr-defined]
+
     def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
         if event.checkbox.id == "show_resume_command":
             self.app.set_show_resume_command(event.value)  # type: ignore[attr-defined]
+        elif event.checkbox.id == "check_updates":
+            self.app.set_check_updates(event.value)  # type: ignore[attr-defined]
         else:
             self.app.set_show_column(event.checkbox.id, event.value)  # type: ignore[attr-defined]
 
@@ -900,6 +910,7 @@ class PiSessionsApp(App):
         Binding("n", "rename", "Rename"),
         Binding("e", "export", "Export"),
         Binding("l", "watch", "Live doc"),
+        Binding("s", "stats", "Stats"),
         Binding("/", "filter", "Filter"),
         Binding("ctrl+r", "refresh", "Refresh", show=False),
         Binding("tab", "focus_next", "Next pane", show=False),
@@ -913,6 +924,8 @@ class PiSessionsApp(App):
         self._select_mode = select_mode
         self.projects: list[Project] = []
         self._cache = TokenCache()
+        # share of the session files read so far, None once every project is loaded
+        self._scanned: float | None = 0.0
         self._aliases = ProjectAliases()
         self._project_filter = ""
         self._session_filter = ""
@@ -923,6 +936,9 @@ class PiSessionsApp(App):
         # snapshots of the currently displayed (filtered) rows
         self._vprojects: list[Project] = []
         self._vsessions: list[Session] = []
+        # live-document state of each row above, and the project they belong to
+        self._vwatch_states: list[str] = []
+        self._sessions_project: Project | None = None
         # table id -> (column key, descending); absent = discovery order
         self._sort: dict[str, tuple[str, bool]] = {}
         # pane sizes dragged by their borders, per layout mode:
@@ -963,8 +979,9 @@ class PiSessionsApp(App):
 
     def on_resize(self, event: events.Resize) -> None:
         wide = event.size.width >= self.WIDE_BREAKPOINT
-        self.screen.set_class(wide, "-wide")
-        self.screen.set_class(not wide, "-narrow")
+        # not self.screen: the panes must follow a resize made while a dialog is open
+        self.default_screen.set_class(wide, "-wide")
+        self.default_screen.set_class(not wide, "-narrow")
         mode = "wide" if wide else "narrow"
         if mode != self._mode:
             self._mode = mode
@@ -1036,6 +1053,19 @@ class PiSessionsApp(App):
         settings["show_resume_command"] = show
         save_settings(settings)
         self._update_preview(self._current_session(), force=True)
+
+    def set_check_updates(self, check: bool) -> None:
+        settings = load_settings()
+        settings["check_updates"] = check
+        save_settings(settings)
+        if check:
+            self._check_update()
+        else:
+            self.sub_title = f"v{__version__}"
+
+    def check_updates_now(self) -> None:
+        self._set_status("Checking for a new version...")
+        self._check_update(report=True)
 
     def _shown(self, table_id: str) -> list[str]:
         """Keys of the optional columns of a table the user has not hidden."""
@@ -1181,35 +1211,47 @@ class PiSessionsApp(App):
         self._scan()
 
     @work(thread=True, group="update")
-    def _check_update(self) -> None:
+    def _check_update(self, report: bool = False) -> None:
+        """Show a newer release in the header; `report` also states the outcome in the status bar."""
         latest = latest_version()
-        if latest and is_newer(latest, __version__):
-            self.call_from_thread(
-                setattr, self, "sub_title", f"v{latest} available — {upgrade_command()}"
-            )
+        if latest is None:
+            outcome = "Could not check for a new version"
+        elif is_newer(latest, __version__):
+            outcome = f"v{latest} available — {upgrade_command()}"
+            self.call_from_thread(setattr, self, "sub_title", outcome)
+        else:
+            outcome = f"v{__version__} is the latest version"
+        if report:
+            self.call_from_thread(self._set_status, outcome)
 
     @work(thread=True, exclusive=True, group="scan")
     def _scan(self) -> None:
         """Disk scan off the UI thread — the interface stays responsive."""
         seen: set[str] = set()
         worker = get_current_worker()
-        last_push = time.monotonic()
+        last_push = last_save = time.monotonic()
+        total = 0
 
         def push(found: list[Project]) -> None:
             # a cold scan can take seconds: show it as it goes, at most every
             # 0.3s, so a warm scan (well under that) still renders only once
-            nonlocal last_push
+            nonlocal last_push, last_save, total
             if worker.is_cancelled:
                 # a thread cannot be stopped: end the superseded scan here, so it
                 # does not keep reading every file beside the newer one
                 raise WorkerCancelled
             now = time.monotonic()
+            if now - last_save >= 5:
+                # quitting during a long cold scan must not lose what it has read
+                self._cache.save()
+                last_save = time.monotonic()
             if now - last_push < 0.3:
                 return
             last_push = now
             found = newest_first(found)
             self._aliases.apply(found)
-            self.call_from_thread(self._apply_projects, found, True)
+            total = total or count_session_files()  # only a slow scan pays for the count
+            self.call_from_thread(self._apply_projects, found, total)
 
         try:
             projects = discover_projects(cache=self._cache, seen_files=seen, on_progress=push)
@@ -1224,14 +1266,32 @@ class PiSessionsApp(App):
         self._cache.save()
         self.call_from_thread(self._apply_projects, projects)
 
-    def _apply_projects(self, projects: list[Project], partial: bool = False) -> None:
-        self.projects = projects
-        self._refresh_projects_table()
+    def _apply_projects(self, projects: list[Project], total: int | None = None) -> None:
+        """`total` is given while the scan still runs: the session files it has to read."""
+        # most rescans find nothing new: skip the costly table rebuild. Live documents
+        # also come and go outside a scan, so their icons are compared too
+        if (
+            projects != self.projects
+            or [self._watch_state(s) for s in self._vsessions] != self._vwatch_states
+        ):
+            self.projects = projects
+            self._refresh_projects_table()
         all_sessions = [s for p in self.projects for s in p.sessions]
-        if partial:
+        partial = total is not None
+        self._scanned = min(1.0, len(all_sessions) / max(1, total)) if partial else None
+        for screen in self.screen_stack:
+            if isinstance(screen, StatsScreen):  # opened before this scan ended
+                screen.show_progress(self._scanned)
+                if not partial:
+                    screen.reload(self.projects)
+        if self._scanned is not None:
             self._set_status(
-                f"Scanning... {plural(len(self.projects), 'project')}"
-                f" - {plural(len(all_sessions), 'session')}"
+                Text.assemble(
+                    "Scanning ",
+                    progress_bar(self._scanned, self._palette()["primary"]),
+                    f" - {plural(len(self.projects), 'project')}"
+                    f" - {plural(len(all_sessions), 'session')}",
+                )
             )
             return
         live_count = sum(1 for s in all_sessions if s.is_live)
@@ -1371,18 +1431,19 @@ class PiSessionsApp(App):
                 self._keep_scroll(table, scroll_x, scroll_y, moved=row != prev_row)
             self._show_sessions_for(row)
         else:
-            self._update_sessions_table([])
-            self._update_preview(None)
+            self._show_sessions_for(-1)
 
     def _show_sessions_for(self, project_idx: int) -> None:
         if 0 <= project_idx < len(self._vprojects):
-            sessions = self._visible_sessions_of(self._vprojects[project_idx])
+            self._sessions_project = self._vprojects[project_idx]
+            sessions = self._visible_sessions_of(self._sessions_project)
             self._update_sessions_table(sessions)
             # the table may have restored a previous selection — follow it
             stable = self.query_one("#sessions-table", DataTable)
             row = stable.cursor_row if 0 <= stable.cursor_row < len(sessions) else 0
             self._update_preview(sessions[row] if sessions else None)
         else:
+            self._sessions_project = None
             self._update_sessions_table([])
             self._update_preview(None)
 
@@ -1393,8 +1454,7 @@ class PiSessionsApp(App):
             return "live" if session.is_live else "idle"
         return "stale" if has_live_doc(session) else ""
 
-    def _watch_eye(self, session: Session, pal: dict[str, str]) -> Text:
-        state = self._watch_state(session)
+    def _watch_eye(self, state: str, pal: dict[str, str]) -> Text:
         if state == "live":
             return Text(EYE_ON, style=pal["success"])
         if state == "idle":
@@ -1416,7 +1476,8 @@ class PiSessionsApp(App):
         prev_row, scroll_x, scroll_y = table.cursor_row, table.scroll_x, table.scroll_y
         table.clear()
         self._vsessions = sessions
-        for s in sessions:
+        self._vwatch_states = [self._watch_state(s) for s in sessions]
+        for s, watch_state in zip(sessions, self._vwatch_states, strict=True):
             if s.is_archived:
                 marker = Text("▪", style=pal["error"])
             elif s.is_live:
@@ -1426,7 +1487,8 @@ class PiSessionsApp(App):
             else:
                 marker = Text(" ")
             inactive = s.is_archived
-            desc_raw = s.display_title.replace("\n", " ").strip() or s.session_id
+            # a title can be a first prompt pages long, and the table measures all of it
+            desc_raw = s.display_title[:500].replace("\n", " ").strip() or s.session_id
             if inactive:
                 desc_style = pal["muted"]
             elif s.is_live:
@@ -1439,7 +1501,7 @@ class PiSessionsApp(App):
             tok_style = pal["muted"] if inactive else pal["secondary"]
             tokens = Text(fmt_tokens(s.tokens), style=tok_style, justify="right")
             modified = Text(fmt_date(s.modified), style=pal["muted"])
-            icons = Text.assemble(marker, self._watch_eye(s, pal))
+            icons = Text.assemble(marker, self._watch_eye(watch_state, pal))
             optional = {"msgs": count, "tokens": tokens, "modified": modified}
             shown = (optional[k] for k in self._shown("sessions-table"))
             table.add_row(icons, desc, *shown)
@@ -1659,7 +1721,7 @@ class PiSessionsApp(App):
             widget.set_class(widget is focused, "active")
         self.refresh_bindings()
 
-    def _set_status(self, msg: str) -> None:
+    def _set_status(self, msg: str | Text) -> None:
         try:
             self.query_one("#status", Static).update(msg)
         except Exception:
@@ -1701,7 +1763,9 @@ class PiSessionsApp(App):
         # move_cursor() queue events that arrive with an already-stale row
         table = event.data_table
         if table.id == "projects-table":
-            self._show_sessions_for(table.cursor_row)
+            # a table rebuild queues this event after it already showed the sessions
+            if self._current_project() is not self._sessions_project:
+                self._show_sessions_for(table.cursor_row)
         elif table.id == "sessions-table":
             if 0 <= table.cursor_row < len(self._vsessions):
                 self._update_preview(self._vsessions[table.cursor_row])
@@ -1854,6 +1918,9 @@ class PiSessionsApp(App):
             except WatchError as e:
                 self._watches.pop(sid, None)
                 self._set_status(f"Live doc stopped: {e}")
+
+    def action_stats(self) -> None:
+        self.push_screen(StatsScreen(self.projects, self._palette(), self._scanned))
 
     def action_export(self) -> None:
         s = self._current_session()
