@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here.
 
-## [Unreleased]
+## [1.2.0] — 2026-12-16
 
 ### Added
 - Stats screen (`s`): tokens, uncached tokens, cost or model replies per day or
