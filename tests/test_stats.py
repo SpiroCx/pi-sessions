@@ -16,7 +16,7 @@ from pi_sessions.core.discovery import discover_projects
 from pi_sessions.core.parser import get_token_stats
 from pi_sessions.core.usage import collect
 from pi_sessions.ui.app import PiSessionsApp
-from pi_sessions.ui.stats import Card, StatsScreen, columns, hbar
+from pi_sessions.ui.stats import Card, StatsScreen, columns, hbar, joined_points
 
 
 def tool_result(eid: str, parent: str, tool: str, failed: bool, output: str = "ok") -> dict:
@@ -124,6 +124,15 @@ def test_bars():
     # more bars than columns: the newest stay, and the chart says so
     many = columns([(str(i), [(1, "red")]) for i in range(50)], 18, 4, str, "white")
     assert "Last 10 of 50 bars" in many.plain
+
+
+def test_joined_points():
+    assert joined_points([0, 2, 2, 1], 3, 4) == [
+        "  ╭─●───●─╮  ",
+        "  │       ╰─●",
+        "●─╯          ",
+    ]
+    assert joined_points([1], 2, 6) == ["●", " "]
 
 
 def run(base, scenario, size=(150, 60)):

@@ -150,6 +150,22 @@ def columns(
     return out
 
 
+def joined_points(heights: list[int], rows: int, step: int) -> list[str]:
+    """Lines of text, top first: a point every `step` (2 or more) cells, joined by a line."""
+    grid = [[" "] * (step * (len(heights) - 1) + 1) for _ in range(rows)]
+    for i, (here, after) in enumerate(zip(heights, heights[1:], strict=False)):
+        x, turn = i * step, i * step + step // 2
+        for col in range(x + 1, x + step):
+            grid[here if col < turn else after][col] = "─"
+        if here != after:
+            for row in range(min(here, after) + 1, max(here, after)):
+                grid[row][turn] = "│"
+            grid[here][turn], grid[after][turn] = "╯╭" if after > here else "╮╰"
+    for i, height in enumerate(heights):
+        grid[height][i * step] = "●"
+    return ["".join(line) for line in reversed(grid)]
+
+
 class Card(Static):
     """A bordered chart, redrawn to its own width."""
 
@@ -514,13 +530,10 @@ class StatsScreen(ModalScreen[None]):
         span = (1 - low) or 1
         rows, step = 7, min(6, max(1, (width - 8) // len(rates)))
         out = Text(no_wrap=True)
-        for row in range(rows - 1, -1, -1):
-            mark = {rows - 1: "100%", 0: f"{low:.1%}"}.get(row, "")
+        heights = [round((rate - low) / span * (rows - 1)) for _, rate in rates]
+        for i, line in enumerate(joined_points(heights, rows, step)):
+            mark = {0: "100%", rows - 1: f"{low:.1%}"}.get(i, "")
             out.append(f"{mark:>6} │", style=self._pal["muted"])
-            line = "".join(
-                ("●" if round((rate - low) / span * (rows - 1)) == row else " ").ljust(step)
-                for _, rate in rates
-            )
             out.append(line + "\n", style=self._hues[0])
         first, last = rates[0], rates[-1]
         out.append(
