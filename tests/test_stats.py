@@ -1,0 +1,185 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from collections import Counter
+from unittest.mock import patch
+
+import pytest
+from conftest import PROJECT_DIR, USAGE, assistant, header, session_file, text, user
+from textual.widgets import Select
+
+import pi_sessions.core.parser as parser_mod
+import pi_sessions.ui.app as appmod
+from pi_sessions.core.cache import TokenCache
+from pi_sessions.core.discovery import discover_projects
+from pi_sessions.core.parser import get_token_stats
+from pi_sessions.core.usage import collect
+from pi_sessions.ui.app import PiSessionsApp
+from pi_sessions.ui.stats import Card, StatsScreen, columns, hbar
+
+
+def tool_result(eid: str, parent: str, tool: str, failed: bool, output: str = "ok") -> dict:
+    return {
+        "type": "message",
+        "id": eid,
+        "parentId": parent,
+        "timestamp": "2026-10-15T09:00:00.000Z",
+        "message": {
+            "role": "toolResult",
+            "toolCallId": "t",
+            "toolName": tool,
+            "content": [text(output)],
+            "isError": failed,
+            "timestamp": 0,
+        },
+    }
+
+
+OBJS = [
+    header(),
+    user("u0", None, "hi"),
+    assistant("a0", "u0", [text("x")], USAGE),
+    tool_result("r0", "a0", "bash", True),
+    # output quoting the key itself must not count as a failure
+    tool_result("r1", "r0", "read", False, '"isError":true'),
+    assistant("a1", "r1", [text("y")], USAGE, ts="2026-10-15T09:00:00.000Z"),
+    tool_result("r2", "a1", "bash", False),
+]
+
+
+def lines(objs: list[dict], separators=(",", ":")) -> list[str]:
+    return [json.dumps(o, separators=separators) + "\n" for o in objs]
+
+
+@pytest.fixture
+def base(tmp_path):
+    proj = tmp_path / "sessions" / PROJECT_DIR
+    proj.mkdir(parents=True)
+    session_file(proj).write_text("".join(lines(OBJS)), encoding="utf-8")
+    return tmp_path / "sessions"
+
+
+# compact lines take the unparsed fast path, spaced ones the full parse
+@pytest.mark.parametrize("separators", [(",", ":"), (", ", ": ")])
+def test_usage_and_tools_per_hour_and_model(tmp_path, separators):
+    f = tmp_path / "s.jsonl"
+    f.write_text("".join(lines(OBJS, separators)), encoding="utf-8")
+    stats = parser_mod.compute_token_stats(f)
+    model = "deepseek/deepseek-flash"
+    assert stats.usage == {
+        f"2026-10-14T14\t{model}": [10, 5, 0, 0, pytest.approx(0.001), 1],
+        f"2026-10-15T09\t{model}": [10, 5, 0, 0, pytest.approx(0.001), 1],
+    }
+    assert stats.tools == {
+        f"2026-10-15T09\t{model}\tbash": [2, 1],
+        f"2026-10-15T09\t{model}\tread": [1, 0],
+    }
+
+
+def test_incremental_read_counts_each_entry_once(tmp_path):
+    f, cache = tmp_path / "s.jsonl", TokenCache(tmp_path / "c.json")
+    f.write_text("".join(lines(OBJS[:4])), encoding="utf-8")
+    first = get_token_stats(f, cache)
+    f.write_text("".join(lines(OBJS)), encoding="utf-8")
+    # two scans may extend the same cache entry: neither may change it in place
+    partial = cache.get_partial(f)
+    parser_mod._read_token_stats(f, partial[1], partial[0], partial[2])
+    assert get_token_stats(f, cache) == parser_mod.compute_token_stats(f)
+    assert sum(calls for calls, _ in first.tools.values()) == 1
+    cache.save()
+    assert TokenCache(cache.path).get(f) == parser_mod.compute_token_stats(f)
+
+
+def test_collect_matches_the_session_totals_and_skips_bad_dates(base):
+    projects = discover_projects(base)
+    stats = projects[0].sessions[0].tokens
+    stats.usage["not a date\tm"] = [1, 1, 1, 1, 1.0, 1]
+    usage, tools = collect(projects)
+    assert sum(r.tokens for r in usage) == stats.total == 30
+    assert Counter({r.tool: r.failures for r in tools}) == {"bash": 1, "read": 0}
+
+
+def test_bars():
+    assert hbar(0, 10, 8) == "" and hbar(0.001, 10, 8) == "▏" and hbar(10, 10, 8) == "█" * 8
+    chart = columns([("a", [(1, "red"), (1, "blue")]), ("b", [])], 30, 4, str, "white")
+    assert all(len(line) <= 30 for line in chart.plain.splitlines())
+    # more bars than columns: the newest stay, and the chart says so
+    many = columns([(str(i), [(1, "red")]) for i in range(50)], 18, 4, str, "white")
+    assert "Last 10 of 50 bars" in many.plain
+
+
+def run(base, scenario, size=(150, 60)):
+    async def go():
+        app = PiSessionsApp()
+        scan = lambda **_kw: discover_projects(base)
+        with patch.object(appmod, "discover_projects", scan):
+            async with app.run_test(size=size) as pilot:
+                await app.workers.wait_for_complete()
+                await pilot.press("s")
+                await pilot.pause()
+                assert isinstance(app.screen, StatsScreen)
+                await scenario(app, pilot)
+
+    asyncio.run(go())
+
+
+def drawn(app) -> str:
+    return "\n".join(str(card.render()) for card in app.screen.query(Card))
+
+
+def test_filters_redraw_and_keys_stay_in_the_open_list(base):
+    async def scenario(app, pilot):
+        assert "50.0% of 2" in drawn(app) and "fake-project" in drawn(app)
+        app.screen.query_one("#filter-measure", Select).value = "cost"
+        app.screen.query_one("#filter-split", Select).value = "type"  # no such split of a cost
+        app.screen.query_one("#filter-grain", Select).value = "month"
+        await pilot.pause()
+        assert "Peak: Oct 2026, $0.002" in drawn(app)
+
+        # typing in an open list searches it, and escape closes the list first
+        model = app.screen.query_one("#filter-model", Select)
+        model.focus()
+        await pilot.press("enter", "s", "q", "j")
+        await pilot.pause()
+        assert isinstance(app.screen, StatsScreen) and model.expanded
+        await pilot.press("escape")
+        await pilot.pause()
+        assert isinstance(app.screen, StatsScreen) and not model.expanded
+        await pilot.press("escape")
+        await pilot.pause()
+        assert not isinstance(app.screen, StatsScreen)
+
+    run(base, scenario)
+
+
+def test_app_keys_do_not_act_from_the_stats(base):
+    async def scenario(app, pilot):
+        await pilot.press("d", "a")
+        await pilot.pause()
+        assert isinstance(app.screen, StatsScreen)
+        assert list(base.rglob("*.jsonl"))[0].parent.name == PROJECT_DIR
+
+    run(base, scenario)
+
+
+def test_panes_follow_a_resize_made_while_open(base):
+    async def scenario(app, pilot):
+        await pilot.resize_terminal(60, 30)
+        await pilot.pause()
+        widest = max(len(line) for line in drawn(app).splitlines() if "│" in line)
+        assert widest <= 60
+        await pilot.press("escape")
+        await pilot.pause()
+        assert app.screen.has_class("-narrow") and not app.screen.has_class("-wide")
+
+    run(base, scenario)
+
+
+def test_no_data(tmp_path):
+    (tmp_path / "empty").mkdir()
+
+    async def scenario(app, pilot):
+        assert "No data for these filters" in drawn(app)
+
+    run(tmp_path / "empty", scenario)

@@ -55,6 +55,7 @@ from ..core.resume import ResumeRequest, build_resume_command
 from ..core.settings import load_settings, save_settings
 from ..core.update import is_newer, latest_version, upgrade_command
 from ..core.watch import LiveDoc, WatchError, gitignore_hint, has_live_doc, live_doc_path
+from .stats import StatsScreen, fmt_count
 
 # explicit pygments style for fenced code blocks (empty = follow the app
 # theme); any name from `pygments.styles.get_all_styles()` works
@@ -205,12 +206,7 @@ def code_theme_for(theme_name: str, dark: bool, override: str = "") -> str | Syn
 
 
 def fmt_tokens(t: TokenStats) -> str:
-    total = t.total
-    if total >= 1_000_000:
-        return f"{total / 1_000_000:.1f}M"
-    if total >= 1_000:
-        return f"{total / 1_000:.1f}k"
-    return str(total)
+    return fmt_count(t.total)
 
 
 def plural(n: int, noun: str) -> str:
@@ -900,6 +896,7 @@ class PiSessionsApp(App):
         Binding("n", "rename", "Rename"),
         Binding("e", "export", "Export"),
         Binding("l", "watch", "Live doc"),
+        Binding("s", "stats", "Stats"),
         Binding("/", "filter", "Filter"),
         Binding("ctrl+r", "refresh", "Refresh", show=False),
         Binding("tab", "focus_next", "Next pane", show=False),
@@ -966,8 +963,9 @@ class PiSessionsApp(App):
 
     def on_resize(self, event: events.Resize) -> None:
         wide = event.size.width >= self.WIDE_BREAKPOINT
-        self.screen.set_class(wide, "-wide")
-        self.screen.set_class(not wide, "-narrow")
+        # not self.screen: the panes must follow a resize made while a dialog is open
+        self.default_screen.set_class(wide, "-wide")
+        self.default_screen.set_class(not wide, "-narrow")
         mode = "wide" if wide else "narrow"
         if mode != self._mode:
             self._mode = mode
@@ -1867,6 +1865,9 @@ class PiSessionsApp(App):
             except WatchError as e:
                 self._watches.pop(sid, None)
                 self._set_status(f"Live doc stopped: {e}")
+
+    def action_stats(self) -> None:
+        self.push_screen(StatsScreen(self.projects, self._palette()))
 
     def action_export(self) -> None:
         s = self._current_session()

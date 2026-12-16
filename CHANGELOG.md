@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+- Stats screen (`s`): tokens, uncached tokens, cost or model replies per day or
+  month, split by project, model or token type, with period, project and model
+  filters. It also shows each tool's failure rate per model, usage by weekday
+  and hour, the share of input read from cache, and session sizes. The first
+  launch after the upgrade reads every session again to build these figures.
+
 ### Changed
 - Smoother interface with hundreds of sessions: an auto-refresh that finds
   nothing new no longer redraws the tables, the Sessions table is built once

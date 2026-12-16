@@ -20,6 +20,7 @@ Based on a fork of [ccsessions](https://github.com/miskiewiczm/ccsessions) by Ma
 - **Sort, filter, rename** : click a column header, `/` to filter, `n` to rename
 - **Archive & delete** : per session or per project, reversible archiving
 - **Export** : Markdown (Quarto/Pandoc ready) or raw JSONL
+- **Stats** : `s` charts tokens and cost by day, month, project and model, and shows which tools fail with which model
 - **Live document** : `l` keeps a Markdown copy of a running session in sync
 - **Your layout** : drag pane borders, hide columns, pick a theme; all remembered
 - **Fast** : projects appear as they load, metadata cached per file
@@ -92,6 +93,7 @@ pisessions --version # show version
 | `n` | Rename session (as pi's `/name`) · rename project (display alias) |
 | `e` | Export the session (Markdown or raw JSONL) |
 | `l` | Follow the session in a live Markdown document |
+| `s` | Usage statistics, with filters (`Tab` + `Enter`) |
 | `/` | Filter the focused list (projects or sessions) |
 | `p` | Command palette (main menu : settings, change theme, reset, etc...) |
 | `Ctrl+R` | Rescan now (a rescan also runs automatically) |

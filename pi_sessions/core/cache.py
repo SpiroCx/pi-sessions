@@ -50,8 +50,9 @@ class TokenCache:
         try:
             # cast to each field's default type; a missing key (entry written
             # by an older version) raises KeyError and forces a re-read
+            blank = TokenStats()
             stats = TokenStats(
-                **{f.name: type(f.default)(entry[f.name]) for f in fields(TokenStats)}
+                **{f.name: type(getattr(blank, f.name))(entry[f.name]) for f in fields(TokenStats)}
             )
             return stats, int(entry["size"]), set(entry["leaves"]), int(entry["mtime_ns"])
         except (KeyError, TypeError, ValueError):

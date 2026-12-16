@@ -22,11 +22,13 @@ if TYPE_CHECKING:
 
 
 # toolResult/system messages hold most of a session's bytes but count neither as
-# messages nor as usage: only their place in the tree matters. pi writes compact
-# JSON with the keys in this order; any other spelling falls back to json.loads.
+# messages nor as usage: only their place in the tree matters, plus the tool's name
+# and outcome. pi writes compact JSON with the keys in this order; any other
+# spelling falls back to json.loads.
 _TREE_ONLY_LINE = re.compile(
     rb'\{"type":"message","id":"([^"\\]*)","parentId":(?:null|"([^"\\]*)"),'
-    rb'"timestamp":"[^"\\]*","message":\{"role":"(?:toolResult|system)"'
+    rb'"timestamp":"([^"\\]*)","message":\{"role":"'
+    rb'(?:system"|toolResult","toolCallId":"[^"\\]*","toolName":"([^"\\]*)")'
 )
 
 
@@ -45,9 +47,26 @@ def _num(value: object) -> float:
     return value if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
 
 
-def _add_usage(stats: TokenStats, usage: object) -> None:
+def _count(table: dict[str, list], key: str, values: list) -> None:
+    # a new list, never `+=`: the old one may still belong to the cache's entry
+    table[key] = (
+        [a + b for a, b in zip(table[key], values, strict=True)] if key in table else values
+    )
+
+
+def _hour_key(stats: TokenStats, timestamp: object) -> str:
+    """Key of the per-hour tables: the UTC hour, and the model in use."""
+    return f"{str(timestamp or '')[:13]}\t{stats.model or '?'}"
+
+
+def _add_tool(stats: TokenStats, timestamp: object, tool: str, failed: bool) -> None:
+    _count(stats.tools, f"{_hour_key(stats, timestamp)}\t{tool}", [1, int(failed)])
+
+
+def _add_usage(stats: TokenStats, usage: object, timestamp: object, replies: int = 0) -> None:
     if not isinstance(usage, dict):
         return
+    before = [stats.input, stats.output, stats.cache_read, stats.cache_write, stats.cost]
     stats.input += int(_num(usage.get("input")))
     stats.output += int(_num(usage.get("output")))
     stats.cache_read += int(_num(usage.get("cacheRead")))
@@ -55,6 +74,9 @@ def _add_usage(stats: TokenStats, usage: object) -> None:
     cost = usage.get("cost")
     if isinstance(cost, dict):
         stats.cost += float(_num(cost.get("total")))
+    after = [stats.input, stats.output, stats.cache_read, stats.cache_write, stats.cost]
+    added = [a - b for a, b in zip(after, before, strict=True)]
+    _count(stats.usage, _hour_key(stats, timestamp), [*added, replies])
 
 
 def _text_of(content: object) -> str:
@@ -105,6 +127,10 @@ def _read_token_stats(
                     ids.add(m[1].decode())
                     if m[2] is not None:
                         parents.add(m[2].decode())
+                    if m[4] is not None:
+                        # quotes inside the output are escaped, so this is the real key
+                        failed = raw.rfind(b'"isError":true') > raw.rfind(b'"isError":false')
+                        _add_tool(stats, m[3].decode(), m[4].decode(), failed)
                     continue
                 obj = _load(raw.decode("utf-8", errors="replace"))
                 if obj is None and raw.strip() and not raw.endswith(b"\n"):
@@ -132,7 +158,7 @@ def _read_token_stats(
                     if obj.get("modelId"):
                         stats.model = f"{obj.get('provider') or '?'}/{obj['modelId']}"
                 elif typ in ("usage", "compaction", "branch_summary"):
-                    _add_usage(stats, obj.get("usage"))
+                    _add_usage(stats, obj.get("usage"), obj.get("timestamp"))
                 elif typ == "message":
                     msg = obj.get("message")
                     if not isinstance(msg, dict):
@@ -144,9 +170,12 @@ def _read_token_stats(
                             stats.first_prompt = _text_of(msg.get("content"))
                     elif role == "assistant":
                         stats.messages += 1
-                        _add_usage(stats, msg.get("usage"))
                         if msg.get("model"):
                             stats.model = f"{msg.get('provider') or '?'}/{msg['model']}"
+                        _add_usage(stats, msg.get("usage"), obj.get("timestamp"), 1)
+                    elif role == "toolResult" and isinstance(msg.get("toolName"), str):
+                        failed = msg.get("isError") is True
+                        _add_tool(stats, obj.get("timestamp"), msg["toolName"], failed)
     except OSError:
         pass
     # an entry is appended after its parent, so an old line never names a new one as
