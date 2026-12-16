@@ -37,7 +37,7 @@ from textual.worker import WorkerCancelled, get_current_worker
 from .. import __version__
 from ..core.aliases import ProjectAliases
 from ..core.cache import TokenCache
-from ..core.discovery import discover_projects, newest_first
+from ..core.discovery import count_session_files, discover_projects, newest_first
 from ..core.export import MARKDOWN, RAW, ExportError, export_session
 from ..core.manage import (
     ManageError,
@@ -55,7 +55,7 @@ from ..core.resume import ResumeRequest, build_resume_command
 from ..core.settings import load_settings, save_settings
 from ..core.update import is_newer, latest_version, upgrade_command
 from ..core.watch import LiveDoc, WatchError, gitignore_hint, has_live_doc, live_doc_path
-from .stats import StatsScreen, fmt_count
+from .stats import StatsScreen, fmt_count, progress_bar
 
 # explicit pygments style for fenced code blocks (empty = follow the app
 # theme); any name from `pygments.styles.get_all_styles()` works
@@ -910,6 +910,8 @@ class PiSessionsApp(App):
         self._select_mode = select_mode
         self.projects: list[Project] = []
         self._cache = TokenCache()
+        # share of the session files read so far, None once every project is loaded
+        self._scanned: float | None = 0.0
         self._aliases = ProjectAliases()
         self._project_filter = ""
         self._session_filter = ""
@@ -1194,23 +1196,29 @@ class PiSessionsApp(App):
         """Disk scan off the UI thread — the interface stays responsive."""
         seen: set[str] = set()
         worker = get_current_worker()
-        last_push = time.monotonic()
+        last_push = last_save = time.monotonic()
+        total = 0
 
         def push(found: list[Project]) -> None:
             # a cold scan can take seconds: show it as it goes, at most every
             # 0.3s, so a warm scan (well under that) still renders only once
-            nonlocal last_push
+            nonlocal last_push, last_save, total
             if worker.is_cancelled:
                 # a thread cannot be stopped: end the superseded scan here, so it
                 # does not keep reading every file beside the newer one
                 raise WorkerCancelled
             now = time.monotonic()
+            if now - last_save >= 5:
+                # quitting during a long cold scan must not lose what it has read
+                self._cache.save()
+                last_save = time.monotonic()
             if now - last_push < 0.3:
                 return
             last_push = now
             found = newest_first(found)
             self._aliases.apply(found)
-            self.call_from_thread(self._apply_projects, found, True)
+            total = total or count_session_files()  # only a slow scan pays for the count
+            self.call_from_thread(self._apply_projects, found, total)
 
         try:
             projects = discover_projects(cache=self._cache, seen_files=seen, on_progress=push)
@@ -1225,7 +1233,8 @@ class PiSessionsApp(App):
         self._cache.save()
         self.call_from_thread(self._apply_projects, projects)
 
-    def _apply_projects(self, projects: list[Project], partial: bool = False) -> None:
+    def _apply_projects(self, projects: list[Project], total: int | None = None) -> None:
+        """`total` is given while the scan still runs: the session files it has to read."""
         # most rescans find nothing new: skip the costly table rebuild. Live documents
         # also come and go outside a scan, so their icons are compared too
         if (
@@ -1235,10 +1244,21 @@ class PiSessionsApp(App):
             self.projects = projects
             self._refresh_projects_table()
         all_sessions = [s for p in self.projects for s in p.sessions]
-        if partial:
+        partial = total is not None
+        self._scanned = min(1.0, len(all_sessions) / max(1, total)) if partial else None
+        for screen in self.screen_stack:
+            if isinstance(screen, StatsScreen):  # opened before this scan ended
+                screen.show_progress(self._scanned)
+                if not partial:
+                    screen.reload(self.projects)
+        if self._scanned is not None:
             self._set_status(
-                f"Scanning... {plural(len(self.projects), 'project')}"
-                f" - {plural(len(all_sessions), 'session')}"
+                Text.assemble(
+                    "Scanning ",
+                    progress_bar(self._scanned, self._palette()["primary"]),
+                    f" - {plural(len(self.projects), 'project')}"
+                    f" - {plural(len(all_sessions), 'session')}",
+                )
             )
             return
         live_count = sum(1 for s in all_sessions if s.is_live)
@@ -1668,7 +1688,7 @@ class PiSessionsApp(App):
             widget.set_class(widget is focused, "active")
         self.refresh_bindings()
 
-    def _set_status(self, msg: str) -> None:
+    def _set_status(self, msg: str | Text) -> None:
         try:
             self.query_one("#status", Static).update(msg)
         except Exception:
@@ -1867,7 +1887,7 @@ class PiSessionsApp(App):
                 self._set_status(f"Live doc stopped: {e}")
 
     def action_stats(self) -> None:
-        self.push_screen(StatsScreen(self.projects, self._palette()))
+        self.push_screen(StatsScreen(self.projects, self._palette(), self._scanned))
 
     def action_export(self) -> None:
         s = self._current_session()

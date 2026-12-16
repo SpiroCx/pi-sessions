@@ -75,6 +75,10 @@ def hbar(value: float, top: float, width: int) -> str:
     return "█" * (eighths // 8) + HBLOCKS[eighths % 8].strip()
 
 
+def progress_bar(share: float, color: str) -> Text:
+    return Text.assemble((f"{hbar(share, 1, 20):<20}", color), f" {share:.0%}")
+
+
 def ranking(items: list[tuple[str, float, str]], width: int, colors: Iterable[str]) -> Text:
     """One line per (label, value, printed value): label, bar, value."""
     if not items:
@@ -180,6 +184,7 @@ class StatsScreen(ModalScreen[None]):
     }
     StatsScreen.-wide #filters { grid-size: 6; height: 2; }
     StatsScreen #filters Vertical { height: 2; }
+    StatsScreen #progress { height: 1; padding: 0 1; color: $text-muted; }
     StatsScreen .filter-label { color: $text-muted; }
     StatsScreen #cards { height: 1fr; }
     StatsScreen #halves { grid-size: 1; grid-rows: auto; height: auto; }
@@ -200,14 +205,20 @@ class StatsScreen(ModalScreen[None]):
         Binding("k,pageup", "scroll(-1)", "Scroll up", key_display="k"),
     ]
 
-    def __init__(self, projects: list[Project], palette: dict[str, str]) -> None:
+    def __init__(
+        self, projects: list[Project], palette: dict[str, str], scanned: float | None = None
+    ) -> None:
         super().__init__()
-        self._all_usage, self._all_tools = collect(projects)
         self._pal = palette
+        self._scanned = scanned
         self._chosen = {key: options[0][1] for key, (_, options) in FILTERS.items()}
         hues = ("primary", "secondary", "accent", "warning", "success")
         # themes reuse a colour across roles, two series must not share one
         self._hues = list(dict.fromkeys([*(palette[h] for h in hues), "magenta"]))[:5]
+        self._load(projects)
+
+    def _load(self, projects: list[Project]) -> None:
+        self._all_usage, self._all_tools = collect(projects)
         # biggest first, over all time: a colour stays with its name whatever the filters
         self._order = {"type": list(TOKEN_TYPES)}
         for dim in ("project", "model"):
@@ -217,23 +228,59 @@ class StatsScreen(ModalScreen[None]):
             self._order[dim] = [name for name, _ in sums.most_common()]
         self._filter()
 
+    def on_mount(self) -> None:
+        self.show_progress(self._scanned)
+
+    def show_progress(self, scanned: float | None) -> None:
+        """The share of session files read so far; None, once all are, hides the line."""
+        self._scanned = scanned
+        for line in self.query("#progress").results(Static):
+            line.display = scanned is not None
+            if scanned is not None:
+                bar = progress_bar(scanned, self._hues[0])
+                line.update(Text.assemble("Reading sessions ", bar, ", figures are partial"))
+
+    def reload(self, projects: list[Project]) -> None:
+        """Show the figures of a scan that ended while the screen was open."""
+        self._load(projects)
+        for key in ("project", "model"):
+            for select in self.query(f"#filter-{key}").results(Select):
+                chosen, options = self._chosen[key], self._options(key)
+                if chosen not in [value for _, value in options]:
+                    chosen = ALL  # a project's label changes when another shares its name
+                with self.prevent(Select.Changed):
+                    select.set_options(options)
+                    select.value = self._chosen[key] = chosen
+        self._filter()
+        self._redraw()
+
+    def _redraw(self) -> None:
+        for card in self.query(Card):
+            card.redraw()
+
+    def _options(self, key: str) -> list[tuple[Text, str]]:
+        options = FILTERS[key][1]
+        if key in ("project", "model"):
+            names = sorted(self._order[key], key=str.lower)
+            show = short_model if key == "model" else str
+            options = options + [(show(n), n) for n in names]
+        # Text: a project name is never markup
+        return [(Text(shown), value) for shown, value in options]
+
     def compose(self) -> ComposeResult:
         with Grid(id="filters"):
-            for key, (label, options) in FILTERS.items():
-                if key in ("project", "model"):
-                    names = sorted(self._order[key], key=str.lower)
-                    show = short_model if key == "model" else str
-                    options = options + [(show(n), n) for n in names]
+            for key, (label, _) in FILTERS.items():
+                options = self._options(key)
                 with Vertical():
                     yield Static(label, classes="filter-label")
-                    # Text: a project name is never markup
                     yield Select(
-                        [(Text(shown), value) for shown, value in options],
+                        options,
                         id=f"filter-{key}",
                         value=options[0][1],
                         allow_blank=False,
                         compact=True,
                     )
+        yield Static(id="progress")
         with VerticalScroll(id="cards", can_focus=False):
             yield Card("Summary", self._draw_summary)
             yield Card("Over time", self._draw_time)
@@ -255,8 +302,7 @@ class StatsScreen(ModalScreen[None]):
             return
         self._chosen[key] = str(event.value)
         self._filter()
-        for card in self.query(Card):
-            card.redraw()
+        self._redraw()
 
     def action_scroll(self, direction: int) -> None:
         self.query_one("#cards").scroll_relative(y=direction * 8, animate=False)

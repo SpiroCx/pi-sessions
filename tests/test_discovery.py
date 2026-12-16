@@ -160,3 +160,16 @@ def test_newest_first_puts_archived_projects_last():
 
     old, new, arch = proj("old", 1), proj("new", 3), proj("arch", 9, archived=True)
     assert [p.project_path for p in newest_first([arch, old, new])] == ["new", "old", "arch"]
+
+
+def test_count_session_files_matches_a_scan(fake_base, tmp_path, monkeypatch):
+    import pi_sessions.core.discovery as discovery
+
+    root = tmp_path / "sessions-archive"
+    for d in (fake_base / "--p--" / discovery.ARCHIVE_SUBDIR, root / "--q--"):
+        d.mkdir(parents=True)
+        (d / "t_x.jsonl").write_text("{}\n", encoding="utf-8")
+    monkeypatch.setattr(discovery, "SESSIONS_DIR", fake_base)
+    monkeypatch.setattr(discovery, "SESSIONS_ARCHIVE_DIR", root)
+    projects = discovery.discover_projects()
+    assert discovery.count_session_files() == sum(len(p.sessions) for p in projects) == 3

@@ -881,7 +881,10 @@ def test_slow_scan_shows_projects_as_they_load():
     app = PiSessionsApp()
 
     async def exercise():
-        with patch.object(appmod, "discover_projects", slow_discover):
+        with (
+            patch.object(appmod, "discover_projects", slow_discover),
+            patch.object(appmod, "count_session_files", lambda: 4),
+        ):
             async with app.run_test(size=(120, 40)) as pilot:
                 await app.workers.wait_for_complete()
                 await pilot.pause()
@@ -892,7 +895,7 @@ def test_slow_scan_shows_projects_as_they_load():
                 assert "Scanning" not in status and "3 sessions" in status
 
     asyncio.run(exercise())
-    assert seen_partial == ["Scanning... 1 project - 2 sessions"]
+    assert seen_partial == [f"Scanning {'█' * 10:<20} 50% - 1 project - 2 sessions"]
 
 
 def test_superseded_scan_stops_at_the_next_project():
@@ -990,3 +993,28 @@ async def _exercise_long_title() -> None:
 
 def test_long_title_is_cut_in_the_table_but_fully_searchable():
     asyncio.run(_exercise_long_title())
+
+
+def test_long_scan_saves_the_cache_as_it_goes():
+    projects = _fake_projects()
+    saves: list[int] = []
+
+    def discover(on_progress=None, **_kw):
+        with patch.object(app._cache, "save", lambda: saves.append(1)):
+            on_progress(projects[:1])  # too soon: not saved
+            assert saves == []
+            later = appmod.time.monotonic() + 6
+            with patch.object(appmod.time, "monotonic", lambda: later):
+                on_progress(projects[:1])
+                on_progress(projects)  # just saved: not again
+        return projects
+
+    app = PiSessionsApp()
+
+    async def exercise():
+        with patch.object(appmod, "discover_projects", discover):
+            async with app.run_test(size=(120, 40)):
+                await app.workers.wait_for_complete()
+
+    asyncio.run(exercise())
+    assert saves == [1]

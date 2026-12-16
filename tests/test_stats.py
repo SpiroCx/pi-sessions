@@ -183,3 +183,47 @@ def test_no_data(tmp_path):
         assert "No data for these filters" in drawn(app)
 
     run(tmp_path / "empty", scenario)
+
+
+def test_a_scan_ending_while_open_updates_the_figures_and_keeps_the_filters(base):
+    async def scenario(app, pilot):
+        model = app.screen.query_one("#filter-model", Select)
+        model.value = "deepseek/deepseek-flash"
+        await pilot.pause()
+        other = base / "--other--"
+        other.mkdir()
+        objs = [header(cwd="/x/other-project"), *OBJS[1:]]
+        session_file(other).write_text("".join(lines(objs)), encoding="utf-8")
+        assert "other-project" not in drawn(app)
+        app._scan()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert "other-project" in drawn(app)
+        assert model.value == "deepseek/deepseek-flash"
+        app.screen.query_one("#filter-project", Select).value = "other-project"
+        await pilot.pause()
+        assert "fake-project" not in drawn(app)
+
+    run(base, scenario)
+
+
+def test_progress_line_shows_only_while_the_first_scan_runs(base):
+    async def scenario(app, pilot):
+        line = app.screen.query_one("#progress")
+        assert not line.display
+        app._apply_projects(app.projects, 4)  # 1 session read out of 4
+        await pilot.pause()
+        assert line.display and "█████ " in str(line.render()) and "25%" in str(line.render())
+        await pilot.press("escape", "s")  # reopened during the scan: still there
+        await pilot.pause()
+        line = app.screen.query_one("#progress")
+        assert line.display and "25%" in str(line.render())
+        app._apply_projects(app.projects)
+        await pilot.pause()
+        assert not line.display
+        await pilot.press("escape")  # the status bar below followed the scan too
+        await pilot.pause()
+        status = str(app.screen.query_one("#status").render())
+        assert "Scanning" not in status and "1 session" in status
+
+    run(base, scenario)

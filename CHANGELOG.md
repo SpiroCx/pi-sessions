@@ -9,12 +9,17 @@ All notable changes to this project are documented here.
   month, split by project, model or token type, with period, project and model
   filters. It also shows each tool's failure rate per model, usage by weekday
   and hour, the share of input read from cache, and session sizes. The first
-  launch after the upgrade reads every session again to build these figures.
+  launch after the upgrade reads every session again to build these figures;
+  opened meanwhile, the screen shows a progress bar and updates once that scan
+  ends.
 
 ### Changed
 - Smoother interface with hundreds of sessions: an auto-refresh that finds
   nothing new no longer redraws the tables, the Sessions table is built once
   per refresh instead of twice, and very long titles are cut before display.
+- A long first scan shows a progress bar in the status bar.
+- Quitting during a long first scan no longer loses its progress: the cache is
+  saved every few seconds, and the next launch resumes from there.
 
 ## [1.1.0] — 2026-12-07
 
