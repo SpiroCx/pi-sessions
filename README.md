@@ -44,6 +44,10 @@ Based on a fork of [ccsessions](https://github.com/miskiewiczm/ccsessions) by Ma
 
 ![Live theme preview](https://raw.githubusercontent.com/psychobarge/pi-sessions/main/docs/demo-themes.gif)
 
+**Usage stats**
+
+![Usage stats](https://raw.githubusercontent.com/psychobarge/pi-sessions/main/docs/demo-stats.gif)
+
 ## Install
 
 Needs Python ≥ 3.10 on macOS or Linux; `pi` on your PATH only for resuming.

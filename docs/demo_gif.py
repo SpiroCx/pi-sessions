@@ -4,13 +4,18 @@ Needs Google Chrome (SVG -> PNG) and ImageMagick (pointer overlay, GIF).
 """
 
 import asyncio  # noqa: I001 — screenshots must fake HOME before the app is imported
+import json
+import os
+import random
 import re
 import subprocess
 import sys
 import tempfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-import screenshots  # noqa: F401 — builds the fake sessions and isolates HOME
+import screenshots  # builds the fake sessions and isolates HOME
+from pi_sessions.core import discovery
 from pi_sessions.ui.app import PiSessionsApp
 
 DOCS = Path(__file__).resolve().parent
@@ -118,10 +123,120 @@ async def find_and_resume(app, pilot, shot) -> None:
     shot(3.0)  # no `c`: the copied command would show the temp HOME path
 
 
-SCENARIOS = {"demo": panes_and_settings, "demo-themes": themes, "demo-resume": find_and_resume}
+def fake_history() -> Path:
+    """12 weeks of sessions up to yesterday, in a root of their own: the other GIFs keep theirs."""
+    rng = random.Random(7)
+    root = screenshots.tmp / "history"
+    # provider, model, $ per million tokens: input, output, cache read, cache write
+    qwen = ("llama.cpp", screenshots.QWEN, (0, 0, 0, 0))
+    gemma = ("llama.cpp", screenshots.GEMMA, (0, 0, 0, 0))
+    sonnet = ("anthropic", "claude-sonnet-5-5", (3, 15, 0.3, 3.75))
+    haiku = ("anthropic", "claude-haiku-5-5", (1, 5, 0.1, 1.25))
+    work = [  # project, share of the sessions, models, first prompt
+        ("llama-server", 8, (qwen, qwen, sonnet), "Tune the KV cache for long contexts"),
+        ("obsidian-rag", 6, (gemma, sonnet), "Re-rank the search results"),
+        ("quant-bench", 4, (gemma, qwen), "Plot perplexity against speed"),
+        ("home-assistant", 3, (haiku, sonnet), "Turn the heating off when a window is open"),
+        ("dotfiles", 2, (haiku, gemma), "Clean up my zsh startup"),
+    ]
+    tools = {"bash": (10, 0.06), "read": (9, 0.01), "edit": (6, 0.05), "write": (2, 0.01)}
+    tools["grep"] = (3, 0.02)  # tool: share of the calls, failure rate
+    midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    for n in range(84 * 3):
+        day = midnight - timedelta(days=84 - n // 3)
+        if rng.random() > (0.25 if day.weekday() >= 5 else 0.65):
+            continue
+        project, _, models, prompt = rng.choices(work, [w[1] for w in work])[0]
+        provider, model, price = rng.choice(models)
+        when = day + timedelta(hours=rng.choice([9, 10, 10, 11, 14, 14, 15, 16, 17, 21]))
+        stamp = lambda: when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")  # noqa: B023
+        cwd = screenshots.tmp / "code" / project
+        cwd.mkdir(parents=True, exist_ok=True)
+        head = {"type": "session", "version": 3, "id": f"{n:08d}-demo", "cwd": str(cwd)}
+        rows = [
+            head | {"timestamp": stamp()},
+            screenshots.U("u", None, prompt, stamp()),
+        ]
+        parent, context = "u", 8000
+        name = f"{stamp().replace(':', '-').replace('.', '-')}_{n}.jsonl"
+        for k in range(int(rng.lognormvariate(3.2, 0.8)) + 2):
+            new, output = rng.randint(500, 4000), rng.randint(150, 1500)
+            # the cache is lost less and less often as the weeks go by
+            hit = rng.random() > 0.22 - n / 1400
+            fresh, read = (new, context) if hit else (context + new, 0)
+            context += new + output
+            fill = (0, fresh) if provider == "anthropic" else (fresh, 0)  # input, cache write
+            counts = (fill[0], output, read, fill[1])
+            reply = screenshots.A(f"a{k}", parent, [], stamp(), 0, model)
+            reply["message"]["provider"] = provider
+            reply["message"]["usage"] = dict(
+                zip(("input", "output", "cacheRead", "cacheWrite"), counts, strict=True),
+                cost={"total": sum(c * p for c, p in zip(counts, price, strict=True)) / 1e6},
+            )
+            tool = rng.choices(list(tools), [share for share, _ in tools.values()])[0]
+            # local models miss their edits more often
+            failure = tools[tool][1] * (2.5 if provider == "llama.cpp" and tool == "edit" else 1)
+            result = {"role": "toolResult", "toolCallId": f"c{k}", "toolName": tool}
+            result |= {"content": [], "isError": rng.random() < failure}
+            rows += [
+                reply,
+                {"type": "message", "id": f"t{k}", "parentId": f"a{k}", "timestamp": stamp()}
+                | {"message": result},
+            ]
+            parent = f"t{k}"
+            when += timedelta(minutes=rng.randint(1, 4))
+        folder = root / f"--{str(cwd).strip('/').replace('/', '-')}--"
+        folder.mkdir(parents=True, exist_ok=True)
+        file = folder / name
+        file.write_text("\n".join(map(json.dumps, rows)) + "\n")
+        os.utime(file, (when.timestamp(), when.timestamp()))
+    return root
+
+
+async def stats(app, pilot, shot) -> None:
+    shot(1.2)
+    await pilot.press("s")
+    await pilot.pause(0.8)
+    shot(3.0)
+
+    async def choose(key: str, option: int) -> None:
+        """Click a filter, then walk down to one of its options."""
+        box = app.screen.query_one(f"#filter-{key}").region
+        at = (box.x + 4, box.y)
+        shot(0.5, at)
+        await pilot.click(offset=at)
+        await pilot.pause(0.3)
+        shot(0.6, at)
+        for _ in range(option):
+            await pilot.press("down")
+            await pilot.pause(0.1)
+            shot(0.4, at)
+        await pilot.press("enter")
+        await pilot.pause(0.5)
+        shot(2.2, at)
+
+    await choose("split", 1)  # by model
+    await choose("measure", 2)  # cost
+    await choose("period", 1)  # last 30 days
+    cards = app.screen.query_one("#cards")
+    while cards.scroll_offset.y < cards.max_scroll_y:
+        await pilot.press("j")
+        await pilot.pause(0.3)
+        shot(1.6)
+    shot(1.5)
+
+
+SCENARIOS = {
+    "demo": panes_and_settings,
+    "demo-themes": themes,
+    "demo-resume": find_and_resume,
+    "demo-stats": stats,
+}
 
 
 async def record(name: str) -> None:
+    # the app reads PI_SESSIONS_ROOT once, at import
+    discovery.SESSIONS_DIR = fake_history() if name == "demo-stats" else screenshots.root
     app = PiSessionsApp()
     async with app.run_test(size=SIZE) as pilot:
 
