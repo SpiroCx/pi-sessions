@@ -11,7 +11,9 @@ from textual import events
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Grid, Vertical, VerticalScroll
+from textual.geometry import Size
 from textual.screen import ModalScreen
+from textual.visual import visualize
 from textual.widgets import Footer, Select, Static
 
 from ..core.models import Project
@@ -167,23 +169,34 @@ def joined_points(heights: list[int], rows: int, step: int) -> list[str]:
 
 
 class Card(Static):
-    """A bordered chart, redrawn to its own width."""
+    """A bordered chart, drawn to its own width.
+
+    Drawn when the layout asks for its height, not once resized: the screen would
+    first show empty cards, then move everything as each one fills up.
+    """
 
     def __init__(self, title: str, draw: Callable[[int], Text], **kwargs) -> None:
-        super().__init__("", markup=False, **kwargs)
+        super().__init__(markup=False, **kwargs)
         self.border_title = title
         self._draw = draw
-        self._drawn_width = 0
+        self._drawn: tuple[int, Text] | None = None
+
+    def _drawing(self, width: int) -> Text:
+        if self._drawn is None or self._drawn[0] != width:
+            self._drawn = width, self._draw(width)
+        return self._drawn[1]
+
+    def get_content_height(self, container: Size, viewport: Size, width: int) -> int:
+        if not width:
+            return 0
+        return visualize(self, self._drawing(width), markup=False).get_height(self.styles, width)
+
+    def render(self) -> Text:
+        return self._drawing(self.content_size.width)
 
     def redraw(self) -> None:
-        if self._drawn_width:
-            self.update(self._draw(self._drawn_width))
-
-    def on_resize(self, _: events.Resize) -> None:
-        # the drawing sets the height, so only a new width needs another one
-        if self.content_size.width != self._drawn_width:
-            self._drawn_width = self.content_size.width
-            self.redraw()
+        self._drawn = None
+        self.refresh(layout=True)
 
 
 class StatsScreen(ModalScreen[None]):
@@ -202,7 +215,8 @@ class StatsScreen(ModalScreen[None]):
     StatsScreen #filters Vertical { height: 2; }
     StatsScreen #progress { height: 1; padding: 0 1; color: $text-muted; }
     StatsScreen .filter-label { color: $text-muted; }
-    StatsScreen #cards { height: 1fr; }
+    /* stable: a scrollbar showing up would narrow the cards and redraw them all */
+    StatsScreen #cards { height: 1fr; scrollbar-gutter: stable; }
     StatsScreen #halves { grid-size: 1; grid-rows: auto; height: auto; }
     StatsScreen.-wide #halves { grid-size: 2; }
     StatsScreen Card {
@@ -245,6 +259,7 @@ class StatsScreen(ModalScreen[None]):
         self._filter()
 
     def on_mount(self) -> None:
+        self.set_class(self.app.size.width >= 120, "-wide")  # before the first layout
         self.show_progress(self._scanned)
 
     def show_progress(self, scanned: float | None) -> None:

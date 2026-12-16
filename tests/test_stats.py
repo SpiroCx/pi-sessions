@@ -179,6 +179,23 @@ def test_filters_redraw_and_keys_stay_in_the_open_list(base):
     run(base, scenario)
 
 
+def test_opens_at_its_final_layout(base):
+    widths: list[int] = []
+    draw = StatsScreen._draw_time
+
+    def counted(self, width):
+        widths.append(width)
+        return draw(self, width)
+
+    async def scenario(app, pilot):
+        await pilot.pause()
+        assert app.screen.query_one("#cards").show_vertical_scrollbar
+        assert len(widths) == 1  # drawn again, the cards would visibly jump
+
+    with patch.object(StatsScreen, "_draw_time", counted):
+        run(base, scenario, size=(150, 30))
+
+
 def test_app_keys_do_not_act_from_the_stats(base):
     async def scenario(app, pilot):
         await pilot.press("d", "a")
