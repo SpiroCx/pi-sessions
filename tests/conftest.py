@@ -91,11 +91,14 @@ def write_transcript(
 
 
 @pytest.fixture(autouse=True)
-def isolated_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Theme/layout changes in tests must never touch the real ~/.config settings."""
-    monkeypatch.setattr(
-        "pi_sessions.core.settings.DEFAULT_SETTINGS_PATH", tmp_path / "settings.json"
-    )
+def isolated_user_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests must never touch the user's real settings, aliases or stats cache."""
+    for name, file in (
+        ("settings.DEFAULT_SETTINGS_PATH", "settings.json"),
+        ("aliases.DEFAULT_ALIASES_PATH", "aliases.json"),
+        ("cache.DEFAULT_CACHE_PATH", "stats.json"),
+    ):
+        monkeypatch.setattr(f"pi_sessions.core.{name}", tmp_path / file)
 
 
 @pytest.fixture

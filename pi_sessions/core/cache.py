@@ -17,8 +17,9 @@ class TokenCache:
     unchanged — large finished sessions are read from disk only once.
     """
 
-    def __init__(self, path: Path = DEFAULT_CACHE_PATH) -> None:
-        self.path = path
+    def __init__(self, path: Path | None = None) -> None:
+        # read at call time so tests can redirect it
+        self.path = path or DEFAULT_CACHE_PATH
         self._entries: dict[str, dict] = {}
         self._dirty = False
         self._load()
