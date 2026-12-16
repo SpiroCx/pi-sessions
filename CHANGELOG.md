@@ -21,6 +21,10 @@ All notable changes to this project are documented here.
 - Quitting during a long first scan no longer loses its progress: the cache is
   saved every few seconds, and the next launch resumes from there.
 
+### Fixed
+- Tokens and cost include the model calls a tool makes itself, such as a
+  `codemode` script, as pi's own total does.
+
 ## [1.1.0] — 2026-12-07
 
 ### Added

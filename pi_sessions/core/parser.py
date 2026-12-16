@@ -122,7 +122,8 @@ def _read_token_stats(
             for raw in f:
                 # a line without its newline may still be cut short: parse it in full
                 m = _TREE_ONLY_LINE.match(raw) if raw.endswith(b"\n") else None
-                if m is not None:
+                # a tool that called a model carries its usage: parse that one in full too
+                if m is not None and b'"usage":{' not in raw:
                     end += len(raw)
                     ids.add(m[1].decode())
                     if m[2] is not None:
@@ -173,9 +174,11 @@ def _read_token_stats(
                         if msg.get("model"):
                             stats.model = f"{msg.get('provider') or '?'}/{msg['model']}"
                         _add_usage(stats, msg.get("usage"), obj.get("timestamp"), 1)
-                    elif role == "toolResult" and isinstance(msg.get("toolName"), str):
-                        failed = msg.get("isError") is True
-                        _add_tool(stats, obj.get("timestamp"), msg["toolName"], failed)
+                    elif role == "toolResult":
+                        _add_usage(stats, msg.get("usage"), obj.get("timestamp"))
+                        if isinstance(msg.get("toolName"), str):
+                            failed = msg.get("isError") is True
+                            _add_tool(stats, obj.get("timestamp"), msg["toolName"], failed)
     except OSError:
         pass
     # an entry is appended after its parent, so an old line never names a new one as

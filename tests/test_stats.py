@@ -77,6 +77,23 @@ def test_usage_and_tools_per_hour_and_model(tmp_path, separators):
     }
 
 
+@pytest.mark.parametrize("separators", [(",", ":"), (", ", ": ")])
+def test_usage_of_a_tool_that_called_a_model_counts(tmp_path, separators):
+    result = tool_result("r3", "r2", "codemode", False)
+    result["message"]["usage"] = USAGE
+    # usage inside the details is the tool's own business: pi does not count it
+    other = tool_result("r4", "r3", "read", False)
+    other["message"]["details"] = {"usage": USAGE}
+    f = tmp_path / "s.jsonl"
+    f.write_text("".join(lines([*OBJS, result, other], separators)), encoding="utf-8")
+    stats = parser_mod.compute_token_stats(f)
+    assert (stats.total, stats.cost) == (45, pytest.approx(0.003))
+    key = "2026-10-15T09\tdeepseek/deepseek-flash"
+    assert stats.usage[key] == [20, 10, 0, 0, pytest.approx(0.002), 1]  # no extra reply
+    assert stats.tools[f"{key}\tcodemode"] == [1, 0]
+    assert stats.branches == 1
+
+
 def test_incremental_read_counts_each_entry_once(tmp_path):
     f, cache = tmp_path / "s.jsonl", TokenCache(tmp_path / "c.json")
     f.write_text("".join(lines(OBJS[:4])), encoding="utf-8")
