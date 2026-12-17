@@ -94,7 +94,7 @@ pisessions --version # show version
 | `c` | Copy the resume command to the clipboard |
 | `a` | Archive ↔ restore session · archive ↔ restore project |
 | `d` | Delete session / marked sessions / project (with confirmation) |
-| `Space` | Mark / unmark the session for deletion, and move down |
+| `Space` | Mark / unmark the session for deletion |
 | `*` | Mark / unmark all the sessions shown |
 | `Esc` | Clear the marks |
 | `n` | Rename session (as pi's `/name`) · rename project (display alias) |

@@ -1838,7 +1838,6 @@ class PiSessionsApp(App):
         else:
             self._marks.add(s.jsonl_path)
         self._redraw_marks()
-        self.action_cursor_down()
 
     def action_mark_all(self) -> None:
         paths = {s.jsonl_path for s in self._vsessions if not s.is_live}

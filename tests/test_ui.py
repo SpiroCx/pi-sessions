@@ -1050,7 +1050,7 @@ def test_delete_marked_sessions(tmp_path):
                     return [s.session_id for s in app._marked_sessions()]
 
                 await pilot.press("tab", "space")
-                assert marked() == ["keep"] and table.cursor_row == 1
+                assert marked() == ["keep"] and table.cursor_row == 0
                 assert table.border_title == "Sessions · 1 selected"
                 assert str(table.get_cell_at(appmod.Coordinate(0, 0))).startswith("✓")
 
