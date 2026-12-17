@@ -93,7 +93,10 @@ pisessions --version # show version
 | `r` | Resume the selected session (in place) |
 | `c` | Copy the resume command to the clipboard |
 | `a` | Archive ↔ restore session · archive ↔ restore project |
-| `d` | Delete session / project (with confirmation) |
+| `d` | Delete session / marked sessions / project (with confirmation) |
+| `Space` | Mark / unmark the session for deletion, and move down |
+| `*` | Mark / unmark all the sessions shown |
+| `Esc` | Clear the marks |
 | `n` | Rename session (as pi's `/name`) · rename project (display alias) |
 | `e` | Export the session (Markdown or raw JSONL) |
 | `l` | Follow the session in a live Markdown document |
@@ -105,6 +108,11 @@ pisessions --version # show version
 
 `a` and `d` act on the **session** when the Sessions pane is focused and on
 the whole **project** when the Projects pane is focused.
+
+To delete several sessions, mark them with `Space`, or filter the list and press
+`*`, then press `d`. Only the marked sessions on screen are deleted: marks hidden
+by the filter or in another project are kept but ignored. Live sessions cannot be
+marked. The other keys, `a` included, still act on the session under the cursor.
 
 ### Use as a picker
 

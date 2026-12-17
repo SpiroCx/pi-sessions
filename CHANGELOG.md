@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here.
 
+## [Unreleased]
+
+### Added
+- Delete several sessions at once: `Space` marks a session, `*` marks all the
+  sessions shown, `d` deletes the marked ones after a single confirmation, and
+  `Esc` clears the marks.
+
 ## [1.2.0] — 2026-12-16
 
 ### Added

@@ -341,7 +341,10 @@ Les textes venant des données (titres, chemins) sont toujours échappés : la b
 | `r` | reprendre la session (§10) |
 | `c` | copier la commande de reprise |
 | `a` | archiver ↔ restaurer : la session si le focus est sur Sessions, le projet si le focus est sur Projets. Deux bindings sur la même touche ; `check_action` active l'un ou l'autre selon l'état de la sélection, et le libellé du pied de page suit |
-| `d` | supprimer la session ou le projet (avec confirmation) |
+| `d` | supprimer la session, les sessions marquées ou le projet (avec confirmation) |
+| `Espace` | (Sessions) marquer / démarquer la session, puis descendre ; refusé sur une session active |
+| `*` | (Sessions) marquer / démarquer toutes les sessions affichées, hors sessions actives |
+| `Esc` | effacer les marques, après la fermeture du panneau latéral et avant l'annulation de `--select`. Seules les sessions marquées **affichées** sont supprimées ; une session redevenue active est ignorée et signalée |
 | `n` | renommer le projet (alias) |
 | `e` | exporter |
 | `l` | activer / désactiver le doc live |

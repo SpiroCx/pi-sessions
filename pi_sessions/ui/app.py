@@ -39,6 +39,7 @@ from ..core.aliases import ProjectAliases
 from ..core.cache import TokenCache
 from ..core.discovery import count_session_files, discover_projects, newest_first
 from ..core.export import MARKDOWN, RAW, ExportError, export_session
+from ..core.live import is_recent
 from ..core.manage import (
     ManageError,
     archive_project,
@@ -898,6 +899,7 @@ class PiSessionsApp(App):
     BINDINGS = [
         Binding("q", "quit", "Quit"),
         Binding("escape", "hide_help_panel", "Close side panel", show=False),
+        Binding("escape", "clear_marks", "Clear marks"),
         Binding("escape", "cancel_picker", "Cancel"),
         Binding("r", "resume", "Resume"),
         Binding("r", "select_session", "Select", show=False),
@@ -906,6 +908,8 @@ class PiSessionsApp(App):
         Binding("c", "copy_resume", "Copy command"),
         Binding("a", "archive", "Archive"),
         Binding("a", "restore", "Restore"),
+        Binding("space", "mark", "Mark"),
+        Binding("*", "mark_all", "Mark / unmark all shown", show=False),
         Binding("d", "delete", "Delete"),
         Binding("n", "rename", "Rename"),
         Binding("e", "export", "Export"),
@@ -936,6 +940,8 @@ class PiSessionsApp(App):
         # snapshots of the currently displayed (filtered) rows
         self._vprojects: list[Project] = []
         self._vsessions: list[Session] = []
+        # session files marked for deletion; only the displayed ones are acted on
+        self._marks: set[Path] = set()
         # live-document state of each row above, and the project they belong to
         self._vwatch_states: list[str] = []
         self._sessions_project: Project | None = None
@@ -1378,8 +1384,11 @@ class PiSessionsApp(App):
         ptable.border_title = (
             f"Projects · /{self._project_filter}" if self._project_filter else "Projects"
         )
+        marked = len(self._marked_sessions())
         stable.border_title = (
-            f"Sessions · /{self._session_filter}" if self._session_filter else "Sessions"
+            "Sessions"
+            + (f" · /{self._session_filter}" if self._session_filter else "")
+            + (f" · {marked} selected" if marked else "")
         )
 
     def _refresh_projects_table(self) -> None:
@@ -1464,6 +1473,19 @@ class PiSessionsApp(App):
             return Text(EYE_OFF, style=pal["primary"])
         return Text(" ")
 
+    def _session_icons(self, s: Session, watch_state: str, pal: dict[str, str]) -> Text:
+        if s.jsonl_path in self._marks:
+            marker = Text("✓", style=f"bold {pal['warning']}")
+        elif s.is_archived:
+            marker = Text("▪", style=pal["error"])
+        elif s.is_live:
+            marker = Text("●", style=pal["success"])
+        elif s.parent_session:
+            marker = Text("⑂", style=pal["muted"])
+        else:
+            marker = Text(" ")
+        return Text.assemble(marker, self._watch_eye(watch_state, pal))
+
     def _update_sessions_table(self, sessions: list[Session]) -> None:
         table = self.query_one("#sessions-table", DataTable)
         pal = self._palette()
@@ -1478,14 +1500,6 @@ class PiSessionsApp(App):
         self._vsessions = sessions
         self._vwatch_states = [self._watch_state(s) for s in sessions]
         for s, watch_state in zip(sessions, self._vwatch_states, strict=True):
-            if s.is_archived:
-                marker = Text("▪", style=pal["error"])
-            elif s.is_live:
-                marker = Text("●", style=pal["success"])
-            elif s.parent_session:
-                marker = Text("⑂", style=pal["muted"])
-            else:
-                marker = Text(" ")
             inactive = s.is_archived
             # a title can be a first prompt pages long, and the table measures all of it
             desc_raw = s.display_title[:500].replace("\n", " ").strip() or s.session_id
@@ -1501,10 +1515,11 @@ class PiSessionsApp(App):
             tok_style = pal["muted"] if inactive else pal["secondary"]
             tokens = Text(fmt_tokens(s.tokens), style=tok_style, justify="right")
             modified = Text(fmt_date(s.modified), style=pal["muted"])
-            icons = Text.assemble(marker, self._watch_eye(watch_state, pal))
+            icons = self._session_icons(s, watch_state, pal)
             optional = {"msgs": count, "tokens": tokens, "modified": modified}
             shown = (optional[k] for k in self._shown("sessions-table"))
             table.add_row(icons, desc, *shown)
+        self._update_filter_titles()  # the marked count follows the displayed rows
         if prev_sid is not None:
             for row, s in enumerate(sessions):
                 if s.session_id == prev_sid:
@@ -1798,6 +1813,45 @@ class PiSessionsApp(App):
             return self._vsessions[stable.cursor_row]
         return None
 
+    def _marked_sessions(self) -> list[Session]:
+        """Marked sessions among the displayed rows: what is hidden is never acted on."""
+        return [s for s in self._vsessions if s.jsonl_path in self._marks]
+
+    def _redraw_marks(self) -> None:
+        table = self.query_one("#sessions-table", DataTable)
+        pal = self._palette()
+        for row, (s, state) in enumerate(zip(self._vsessions, self._vwatch_states, strict=True)):
+            table.update_cell_at(Coordinate(row, 0), self._session_icons(s, state, pal))
+        self._update_filter_titles()
+        self.refresh_bindings()
+
+    def action_mark(self) -> None:
+        s = self._current_session()
+        if s is None:
+            return
+        if s.jsonl_path in self._marks:
+            self._marks.remove(s.jsonl_path)
+        elif s.is_live:
+            self._set_status("Session is live — not marking")
+            self.bell()
+            return
+        else:
+            self._marks.add(s.jsonl_path)
+        self._redraw_marks()
+        self.action_cursor_down()
+
+    def action_mark_all(self) -> None:
+        paths = {s.jsonl_path for s in self._vsessions if not s.is_live}
+        if paths <= self._marks:
+            self._marks -= paths
+        else:
+            self._marks |= paths
+        self._redraw_marks()
+
+    def action_clear_marks(self) -> None:
+        self._marks.clear()
+        self._redraw_marks()
+
     def _selected_session(self) -> Session | None:
         s = self._current_session()
         if s is None:
@@ -2007,6 +2061,16 @@ class PiSessionsApp(App):
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         if action == "hide_help_panel":
             return bool(self.screen.query("HelpPanel, SettingsPanel"))
+        if action in {"mark", "mark_all"}:
+            return self.focused is not None and self.focused.id == "sessions-table"
+        if action == "clear_marks":
+            return (
+                bool(self._marked_sessions())
+                and len(self.screen_stack) == 1
+                and not self.screen.query("HelpPanel, SettingsPanel")
+            )
+        if action == "cancel_picker" and self._marked_sessions():
+            return False  # Escape clears the marks first
         if action in {"select_session", "cancel_picker"}:
             return (
                 self._select_mode
@@ -2120,6 +2184,10 @@ class PiSessionsApp(App):
             self.push_screen(ConfirmScreen(msg), on_project_confirm)
             return
 
+        marked = self._marked_sessions()
+        if marked:
+            self._delete_marked(marked)
+            return
         s = self._current_session()
         if s is None:
             return
@@ -2146,3 +2214,53 @@ class PiSessionsApp(App):
             self.action_refresh()
 
         self.push_screen(ConfirmScreen(msg), on_session_confirm)
+
+    def _delete_marked(self, marked: list[Session]) -> None:
+        total = TokenStats()
+        for s in marked:
+            total += s.tokens
+        titles = [f"  • {s.display_title[:50]}".replace("\n", " ") for s in marked[:5]]
+        if len(marked) > 5:
+            titles.append(f"  + {len(marked) - 5} more")
+        msg = (
+            f"Delete {plural(len(marked), 'marked session')} ({fmt_tokens(total)} tokens)?\n"
+            + "\n".join(titles)
+            + "\n\nThis will remove their session files.\n"
+            "If the sessions directory is synced between machines, the change propagates."
+        )
+
+        def on_confirm(ok: bool | None) -> None:
+            if not ok:
+                return
+            deleted = 0
+            problems = []
+            for s in marked:
+                try:
+                    # the scan may be stale: the session can have resumed since
+                    if not s.is_archived and is_recent(s.jsonl_path.stat().st_mtime):
+                        problems.append(f"{s.display_title[:40]}: live, skipped")
+                        continue
+                    delete_session(s)
+                except FileNotFoundError:
+                    pass  # already gone
+                except (ManageError, OSError) as e:
+                    problems.append(f"{s.display_title[:40]}: {e}")
+                    continue
+                self._marks.discard(s.jsonl_path)
+                deleted += 1
+            outcome = f"{plural(deleted, 'session')} deleted"
+            self._set_status(outcome)
+            if problems:
+                # a toast: the rescan below overwrites the status bar at once
+                more = [f"+ {len(problems) - 5} more"] if len(problems) > 5 else []
+                self.notify(
+                    "\n".join([*problems[:5], *more]),
+                    title=f"{outcome}, {len(problems)} not deleted",
+                    severity="warning",
+                    timeout=10,
+                    markup=False,
+                )
+                self.bell()
+            self.action_refresh()
+
+        self.push_screen(ConfirmScreen(msg), on_confirm)

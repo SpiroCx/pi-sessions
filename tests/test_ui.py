@@ -1018,3 +1018,73 @@ def test_long_scan_saves_the_cache_as_it_goes():
 
     asyncio.run(exercise())
     assert saves == [1]
+
+
+def test_delete_marked_sessions(tmp_path):
+    names = ["keep", "old one", "old two", "old resumed", "live"]
+
+    def build(**_kw):
+        sessions = [
+            Session(n, tmp_path / f"{n}.jsonl", "/tmp/x", first_prompt=n, is_live=n == "live")
+            for n in names
+            if (tmp_path / f"{n}.jsonl").exists()
+        ]
+        return [Project("/tmp/alpha", tmp_path, sessions=sessions)]
+
+    for n in names:
+        (tmp_path / f"{n}.jsonl").write_text("{}\n")
+        os.utime(tmp_path / f"{n}.jsonl", (0, 0))
+
+    def left():
+        return {p.stem for p in tmp_path.glob("*.jsonl")}
+
+    async def exercise():
+        app = PiSessionsApp(select_mode=True)
+        with patch.object(appmod, "discover_projects", build):
+            async with app.run_test(size=(120, 40)) as pilot:
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+                table = app.query_one("#sessions-table", appmod.DataTable)
+
+                def marked():
+                    return [s.session_id for s in app._marked_sessions()]
+
+                await pilot.press("tab", "space")
+                assert marked() == ["keep"] and table.cursor_row == 1
+                assert table.border_title == "Sessions · 1 selected"
+                assert str(table.get_cell_at(appmod.Coordinate(0, 0))).startswith("✓")
+
+                # "keep" is marked but hidden by the filter: it must survive
+                await pilot.press("/", *"old", "enter", "*")
+                await pilot.pause()
+                assert marked() == ["old one", "old two", "old resumed"]
+
+                await pilot.press("d", "enter")  # defaults to No
+                assert left() == set(names)
+
+                # resumed after the last scan
+                os.utime(tmp_path / "old resumed.jsonl")
+                await pilot.press("d", "y")
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+                assert left() == {"keep", "old resumed", "live"}
+                assert marked() == ["old resumed"]
+                assert len(app._notifications) == 1
+
+                # Escape clears the marks before it cancels the picker
+                await pilot.press("escape")
+                assert marked() == [] and app.return_code is None
+
+                await pilot.press("/", "escape", "*")
+                await pilot.pause()
+                assert marked() == ["keep", "old resumed"]  # never the live one
+                await pilot.press("*")
+                assert marked() == []
+                table.move_cursor(row=2)
+                await pilot.press("space")
+                assert marked() == []
+
+                await pilot.press("escape")
+                assert app.return_code == 0
+
+    asyncio.run(exercise())
