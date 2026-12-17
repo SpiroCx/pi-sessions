@@ -67,6 +67,7 @@ async def _exercise_toggle() -> None:
             box = app.query_one("#check_updates")
             box.focus()
             await pilot.pause()
+            await pilot.wait_for_scheduled_animations()  # focusing scrolls the panel smoothly
             # every option must stay reachable on a standard 24-row terminal
             assert app.screen.region.contains_region(box.region)
             await pilot.press("space")
