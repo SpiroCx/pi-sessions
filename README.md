@@ -159,10 +159,12 @@ commands use the path pi sees.
 
 pi stores each session as `<sessions root>/--<encoded cwd>--/<timestamp>_<id>.jsonl`:
 a header line, then entries linked into a tree. pi-sessions reads those files
-and never modifies them. Archiving a session moves it into an `archived/`
+and modifies one only when you rename its session: `n` appends the name, the way
+pi's `/name` does. Archiving a session moves it into an `archived/`
 subdirectory, which pi does not list. Archiving a project moves its directory
-to `sessions-archive/` next to the sessions root. Everything happens locally;
-no network requests.
+to `sessions-archive/` next to the sessions root. Everything happens locally.
+The only network request is the check for a new version on PyPI, which you can
+turn off in the Settings panel.
 
 ## Develop
 
