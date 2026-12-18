@@ -94,6 +94,26 @@ def test_usage_of_a_tool_that_called_a_model_counts(tmp_path, separators):
     assert stats.branches == 1
 
 
+def test_usage_entry_counts_under_its_own_model(tmp_path):
+    # pi.appendUsage(), e.g. a subagent on another model
+    sub = {
+        "type": "usage",
+        "id": "g1",
+        "parentId": OBJS[-1]["id"],
+        "timestamp": "2026-10-15T09:30:00.000Z",
+        "kind": "subagent",
+        "provider": "openai",
+        "model": "gpt-x",
+        "usage": USAGE,
+    }
+    f = tmp_path / "s.jsonl"
+    f.write_text("".join(lines([*OBJS, sub])), encoding="utf-8")
+    stats = parser_mod.compute_token_stats(f)
+    assert stats.usage["2026-10-15T09\topenai/gpt-x"] == [10, 5, 0, 0, pytest.approx(0.001), 0]
+    assert stats.usage["2026-10-15T09\tdeepseek/deepseek-flash"][0] == 10  # main model unchanged
+    assert stats.model == "deepseek/deepseek-flash"
+
+
 def test_incremental_read_counts_each_entry_once(tmp_path):
     f, cache = tmp_path / "s.jsonl", TokenCache(tmp_path / "c.json")
     f.write_text("".join(lines(OBJS[:4])), encoding="utf-8")

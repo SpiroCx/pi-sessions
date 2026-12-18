@@ -1,6 +1,6 @@
 [project]
 name = "pi-sessions-tui"
-version = "1.2.0"
+version = "1.2.1"
 description = "Terminal UI for browsing, previewing, resuming and managing pi coding agent sessions"
 readme = "README.md"
 requires-python = ">=3.10"
