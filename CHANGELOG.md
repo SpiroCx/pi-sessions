@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here.
 
-## [Unreleased]
+## [1.2.1] — 2026-12-18
 
 ### Fixed
 - Usage that an extension records with `pi.appendUsage()` (pi 1.8.0 and later),
