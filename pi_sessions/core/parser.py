@@ -54,16 +54,18 @@ def _count(table: dict[str, list], key: str, values: list) -> None:
     )
 
 
-def _hour_key(stats: TokenStats, timestamp: object) -> str:
+def _hour_key(stats: TokenStats, timestamp: object, model: str = "") -> str:
     """Key of the per-hour tables: the UTC hour, and the model in use."""
-    return f"{str(timestamp or '')[:13]}\t{stats.model or '?'}"
+    return f"{str(timestamp or '')[:13]}\t{model or stats.model or '?'}"
 
 
 def _add_tool(stats: TokenStats, timestamp: object, tool: str, failed: bool) -> None:
     _count(stats.tools, f"{_hour_key(stats, timestamp)}\t{tool}", [1, int(failed)])
 
 
-def _add_usage(stats: TokenStats, usage: object, timestamp: object, replies: int = 0) -> None:
+def _add_usage(
+    stats: TokenStats, usage: object, timestamp: object, replies: int = 0, model: str = ""
+) -> None:
     if not isinstance(usage, dict):
         return
     before = [stats.input, stats.output, stats.cache_read, stats.cache_write, stats.cost]
@@ -76,7 +78,7 @@ def _add_usage(stats: TokenStats, usage: object, timestamp: object, replies: int
         stats.cost += float(_num(cost.get("total")))
     after = [stats.input, stats.output, stats.cache_read, stats.cache_write, stats.cost]
     added = [a - b for a, b in zip(after, before, strict=True)]
-    _count(stats.usage, _hour_key(stats, timestamp), [*added, replies])
+    _count(stats.usage, _hour_key(stats, timestamp, model), [*added, replies])
 
 
 def _text_of(content: object) -> str:
@@ -159,7 +161,11 @@ def _read_token_stats(
                     if obj.get("modelId"):
                         stats.model = f"{obj.get('provider') or '?'}/{obj['modelId']}"
                 elif typ in ("usage", "compaction", "branch_summary"):
-                    _add_usage(stats, obj.get("usage"), obj.get("timestamp"))
+                    # a usage entry names its own model (pi.appendUsage, e.g. a subagent's)
+                    model = (
+                        f"{obj.get('provider') or '?'}/{obj['model']}" if obj.get("model") else ""
+                    )
+                    _add_usage(stats, obj.get("usage"), obj.get("timestamp"), model=model)
                 elif typ == "message":
                     msg = obj.get("message")
                     if not isinstance(msg, dict):

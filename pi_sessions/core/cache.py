@@ -8,6 +8,8 @@ from pathlib import Path
 from .models import TokenStats
 
 DEFAULT_CACHE_PATH = Path.home() / ".cache" / "pi-sessions" / "stats.json"
+# bump when the parser counts differently, so cached stats are read again
+_VERSION = 2
 
 
 class TokenCache:
@@ -46,7 +48,7 @@ class TokenCache:
     def get_partial(self, jsonl: Path) -> tuple[TokenStats, int, set[str], int] | None:
         """The cached stats, fresh or not, with the (size, leaf ids, mtime_ns) they cover."""
         entry = self._entries.get(str(jsonl))
-        if not entry:
+        if not entry or entry.get("v") != _VERSION:
             return None
         try:
             # cast to each field's default type; a missing key (entry written
@@ -65,6 +67,7 @@ class TokenCache:
         """`size` is how far the stats were read, short of a line still being written;
         `leaves` are the tree's leaf ids, which a later incremental read starts from."""
         self._entries[str(jsonl)] = {
+            "v": _VERSION,
             "mtime_ns": stat.st_mtime_ns,
             "size": size,
             "leaves": sorted(leaves),

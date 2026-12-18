@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented here.
 
+## [Unreleased]
+
+### Fixed
+- Usage that an extension records with `pi.appendUsage()` (pi 1.8.0 and later),
+  such as a subagent's, now counts under its own model in the Stats screen,
+  as in pi's `/session`, instead of under the session's model. The first launch
+  after the upgrade reads every session again.
+
 ## [1.2.0] — 2026-12-16
 
 ### Added
