@@ -112,6 +112,12 @@ def fake_base(tmp_path: Path) -> Path:
 
 
 @pytest.fixture(autouse=True)
+def pi_flavor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests run as pi whatever the machine has installed; omp tests set it again."""
+    monkeypatch.setenv("PI_SESSIONS_FLAVOR", "pi")
+
+
+@pytest.fixture(autouse=True)
 def no_pypi(monkeypatch):
     """UI tests never reach PyPI; a test opts in by patching it again."""
     monkeypatch.setattr("pi_sessions.ui.app.latest_version", lambda: None)

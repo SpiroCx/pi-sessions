@@ -2,6 +2,20 @@
 
 All notable changes to this project are documented here.
 
+## [Unreleased]
+
+### Added
+- omp (oh-my-pi) support: with only `~/.omp/agent` on the machine, or with
+  `PI_SESSIONS_FLAVOR=omp`, pi-sessions reads omp's sessions, shows their titles,
+  resumes them with `omp --resume`, and renames them as omp's `/rename` does.
+  Archiving or deleting an omp session takes the folder omp keeps beside it along.
+
+### Fixed
+- Tokens and cost include the model calls omp records apart from the conversation
+  (titles, recaps, predictions), and those calls no longer count as branches.
+  The first launch after the upgrade reads every session again.
+- Renaming a session on Windows no longer writes a `\r\n` line ending.
+
 ## [1.2.1] — 2026-12-18
 
 ### Fixed

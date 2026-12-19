@@ -130,8 +130,9 @@ stops updating when the picker exits and leaves its Markdown file in place.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
+| `PI_SESSIONS_FLAVOR` | `omp` if only `~/.omp/agent` exists, else `pi` | Which agent's sessions to manage: `pi` or `omp` (see below) |
 | `PI_SESSIONS_ROOT` | pi's own (`PI_CODING_AGENT_SESSION_DIR`, `$PI_CODING_AGENT_DIR/sessions`, `~/.pi/agent/sessions`) | Where to read sessions |
-| `PI_SESSIONS_PI_BIN` | `pi` | Command used to resume |
+| `PI_SESSIONS_PI_BIN` | `pi` (`omp` for omp) | Command used to resume |
 | `PI_SESSIONS_RESUME_ROOT` | - | Rewrite the sessions root in resume commands, for a pi that sees it elsewhere (container) |
 | `PI_SESSIONS_LIVE_SECONDS` | `120` | Recently-active threshold |
 | `PI_SESSIONS_TRASH` | `0` | Delete through the `trash` command |
@@ -146,6 +147,16 @@ Settings and project aliases live in `~/.config/pi-sessions/`, the cache in
 
 The `foxberry` light theme is by
 [miskiewiczm](https://github.com/miskiewiczm/foxberry) (MIT).
+
+### omp (oh-my-pi)
+
+pi-sessions also manages the sessions of [omp](https://github.com/can1357/oh-my-pi),
+a fork of pi that writes the same session files. It switches to omp by itself
+when `~/.omp/agent` exists and `~/.pi/agent` does not; set `PI_SESSIONS_FLAVOR=omp`
+when both are installed. With omp, sessions are read from `~/.omp/agent/sessions`,
+show omp's titles, count the model calls omp makes for titles and recaps, and resume
+with `omp --resume <file>`. `n` renames a session as omp's `/rename` does, and archiving
+or deleting a session also moves or deletes the folder omp keeps beside it.
 
 ### pi in a container
 

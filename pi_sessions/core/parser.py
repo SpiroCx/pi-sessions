@@ -3,6 +3,11 @@
 One JSON object per line: a `session` header, then entries linked into a
 tree by `id`/`parentId`. Unknown types, roles and malformed lines are
 skipped, never raised.
+
+omp (oh-my-pi, a fork) writes the same format, with a `title` record before
+the header and entries of its own: `title_change` names the session and
+`model_usage` records model calls made outside the conversation (titles,
+recaps, predictions). pi writes none of them, so they are read for both.
 """
 
 from __future__ import annotations
@@ -30,6 +35,34 @@ _TREE_ONLY_LINE = re.compile(
     rb'"timestamp":"([^"\\]*)","message":\{"role":"'
     rb'(?:system"|toolResult","toolCallId":"[^"\\]*","toolName":"([^"\\]*)")'
 )
+
+
+# omp hangs some entries beside the conversation (model calls for titles, recaps):
+# one is a link of the tree only once an entry names it as parent, never the tip
+_SIDE_TYPES = ("model_usage",)
+# how a side entry is kept among the leaves: marker, id, ">", its parent's id
+_SIDE = "~"
+
+
+def _is_tip(obj: dict) -> bool:
+    return isinstance(obj.get("id"), str) and obj.get("type") not in ("session", *_SIDE_TYPES)
+
+
+def _settle_side_entries(ids: set[str], parents: set[str]) -> None:
+    """Drop the side entries that something continued from, and their parents
+    with them: those are links of the tree, not leaves. The others stay, as
+    side entries, for a later read that may find their child."""
+    changed = True
+    while changed:
+        changed = False
+        for token in [t for t in ids if t.startswith(_SIDE)]:
+            eid, _, pid = token[len(_SIDE) :].partition(">")
+            if eid in parents:
+                ids.discard(token)
+                if pid and pid not in parents:
+                    parents.add(pid)
+                    ids.discard(pid)
+                    changed = True
 
 
 def _load(line: str) -> dict | None:
@@ -149,19 +182,31 @@ def _read_token_stats(
                     stats.parent_session = str(obj.get("parentSession") or "")
                     continue
                 eid, pid = obj.get("id"), obj.get("parentId")
-                if isinstance(eid, str):
-                    ids.add(eid)
-                if isinstance(pid, str):
-                    parents.add(pid)
+                if typ in _SIDE_TYPES and isinstance(eid, str):
+                    ids.add(f"{_SIDE}{eid}>{pid if isinstance(pid, str) else ''}")
+                else:
+                    if isinstance(eid, str):
+                        ids.add(eid)
+                    if isinstance(pid, str):
+                        parents.add(pid)
                 if typ == "session_info":
                     name = obj.get("name")
                     if isinstance(name, str):
                         stats.name = name.strip()
+                elif typ in ("title", "title_change"):
+                    # omp: the line-1 record, then every change; omp itself writes no
+                    # automatic title after one the user gave, so the last one wins
+                    title = obj.get("title")
+                    if isinstance(title, str) and title.strip():
+                        stats.name = title.strip()
                 elif typ == "model_change":
                     if obj.get("modelId"):
                         stats.model = f"{obj.get('provider') or '?'}/{obj['modelId']}"
-                elif typ in ("usage", "compaction", "branch_summary"):
-                    # a usage entry names its own model (pi.appendUsage, e.g. a subagent's)
+                    elif isinstance(obj.get("model"), str) and obj["model"]:
+                        stats.model = obj["model"]  # omp: "provider/model" in one field
+                elif typ in ("usage", "model_usage", "compaction", "branch_summary"):
+                    # a usage entry names its own model (pi.appendUsage, e.g. a subagent's;
+                    # omp's model_usage, e.g. the model that wrote the title)
                     model = (
                         f"{obj.get('provider') or '?'}/{obj['model']}" if obj.get("model") else ""
                     )
@@ -190,7 +235,8 @@ def _read_token_stats(
     # an entry is appended after its parent, so an old line never names a new one as
     # parent: the old leaves plus the new ids, minus the new parents, are the leaves
     ids -= parents
-    stats.branches = len(ids)
+    _settle_side_entries(ids, parents)
+    stats.branches = sum(not i.startswith(_SIDE) for i in ids)
     return stats, end, ids
 
 
@@ -327,7 +373,9 @@ def active_branch(objs: list[dict]) -> list[dict]:
     }
     if not by_id:
         return objs
-    leaf = next(o for o in reversed(objs) if o.get("id") in by_id and o.get("type") != "session")
+    leaf = next((o for o in reversed(objs) if _is_tip(o)), None)
+    if leaf is None:
+        return objs
     chain: set[str] = set()
     cur: dict | None = leaf
     while cur is not None and cur["id"] not in chain:
@@ -386,7 +434,8 @@ def iter_conversation(jsonl_path: Path) -> Iterator[Entry]:
                     continue
                 if isinstance(obj.get("id"), str):
                     parent[obj["id"]] = obj.get("parentId")
-                    last = obj["id"]
+                    if _is_tip(obj):
+                        last = obj["id"]
         chain: set[str] = set()
         cur = last
         while isinstance(cur, str) and cur in parent and cur not in chain:

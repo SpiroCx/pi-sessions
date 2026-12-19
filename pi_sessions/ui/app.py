@@ -39,6 +39,7 @@ from ..core.aliases import ProjectAliases
 from ..core.cache import TokenCache
 from ..core.discovery import count_session_files, discover_projects, newest_first
 from ..core.export import MARKDOWN, RAW, ExportError, export_session
+from ..core.flavor import flavor, rename_command
 from ..core.manage import (
     ManageError,
     archive_project,
@@ -1973,7 +1974,7 @@ class PiSessionsApp(App):
             return
         if s.is_live:
             # pi would chain its next entry past ours, leaving it on a dead branch
-            self._set_status("Session is live — rename it from pi with /name")
+            self._set_status(f"Session is live — rename it from {flavor()} with {rename_command()}")
             self.bell()
             return
 

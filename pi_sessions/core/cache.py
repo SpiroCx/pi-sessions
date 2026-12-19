@@ -9,7 +9,7 @@ from .models import TokenStats
 
 DEFAULT_CACHE_PATH = Path.home() / ".cache" / "pi-sessions" / "stats.json"
 # bump when the parser counts differently, so cached stats are read again
-_VERSION = 2
+_VERSION = 3
 
 
 class TokenCache:
