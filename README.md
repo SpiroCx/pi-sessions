@@ -157,6 +157,8 @@ when both are installed. With omp, sessions are read from `~/.omp/agent/sessions
 show omp's titles, count the model calls omp makes for titles and recaps, and resume
 with `omp --resume <file>`. `n` renames a session as omp's `/rename` does, and archiving
 or deleting a session also moves or deletes the folder omp keeps beside it.
+The `ompsessions` command launches the same app on omp's sessions, even when pi is
+installed too (`PI_SESSIONS_FLAVOR`, if set, still wins).
 
 ### pi in a container
 

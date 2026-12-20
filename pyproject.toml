@@ -35,6 +35,7 @@ Issues = "https://github.com/psychobarge/pi-sessions/issues"
 
 [project.scripts]
 pisessions = "pi_sessions.__main__:main"
+ompsessions = "pi_sessions.__main__:omp_main"  # the same app, always on omp sessions
 
 [dependency-groups]
 dev = [

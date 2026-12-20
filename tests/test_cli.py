@@ -87,3 +87,27 @@ def test_default_mode_still_resumes(commands):
     assert cli.main([]) == 0
     launch.assert_called_once_with(select_mode=False)
     resume.assert_called_once_with(request)
+
+
+@pytest.mark.parametrize("flag", ["-V", "--version"])
+def test_omp_command_reports_its_own_name(flag, commands, monkeypatch, capsys):
+    monkeypatch.delenv("PI_SESSIONS_FLAVOR", raising=False)
+    with pytest.raises(SystemExit):
+        cli.omp_main([flag])
+    assert capsys.readouterr().out == f"ompsessions {__version__}\n"
+
+
+def test_omp_command_selects_omp_sessions(commands, monkeypatch):
+    from pi_sessions.core import flavor
+
+    monkeypatch.delenv("PI_SESSIONS_FLAVOR", raising=False)
+    assert cli.omp_main([]) == 0
+    assert flavor.flavor() == "omp"
+
+
+def test_omp_command_keeps_an_explicit_flavor(commands, monkeypatch):
+    from pi_sessions.core import flavor
+
+    monkeypatch.setenv("PI_SESSIONS_FLAVOR", "pi")
+    assert cli.omp_main([]) == 0
+    assert flavor.flavor() == "pi"

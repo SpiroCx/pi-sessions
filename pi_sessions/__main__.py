@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -10,9 +11,9 @@ from .core.resume import ResumeError, ResumeRequest, execute_resume
 from .ui.app import PiSessionsApp
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="pisessions")
-    parser.add_argument("-V", "--version", action="version", version=f"pisessions {__version__}")
+def main(argv: list[str] | None = None, prog: str = "pisessions") -> int:
+    parser = argparse.ArgumentParser(prog=prog)
+    parser.add_argument("-V", "--version", action="version", version=f"{prog} {__version__}")
     parser.add_argument(
         "--select", action="store_true", help="select a session without launching Pi"
     )
@@ -48,6 +49,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Resume failed: {e}", file=sys.stderr)
         return 1
     return 0
+
+
+def omp_main(argv: list[str] | None = None) -> int:
+    """The `ompsessions` command: manage omp sessions unless PI_SESSIONS_FLAVOR says otherwise."""
+    if not os.environ.get("PI_SESSIONS_FLAVOR", "").strip():
+        os.environ["PI_SESSIONS_FLAVOR"] = "omp"
+    return main(argv, prog="ompsessions")
 
 
 if __name__ == "__main__":
